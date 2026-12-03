@@ -5,7 +5,6 @@ import {
   ActivityIndicator,
   AppState,
   Image,
-  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardAvoidingView, KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Agent, type AgentEvent } from './src/core/agent';
@@ -39,6 +39,8 @@ interface Session {
   agent: Agent;
 }
 
+const BATTERY: Record<string, string> = { full: 'pleine', high: 'haute', half: 'à moitié', quarter: 'faible', low: 'très faible' };
+
 const SUGGESTIONS = [
   'Prends une photo',
   "Regarde la scène et corrige l'exposition",
@@ -53,6 +55,10 @@ function describeTool(e: AgentEvent): string {
       return "Lecture de l'état du boîtier";
     case 'set_setting':
       return `Réglage ${String(i.name)} → ${String(i.value)}`;
+    case 'get_detail_settings':
+      return 'Lecture des réglages détaillés';
+    case 'set_detail_setting':
+      return `Réglage ${String(i.path)}${i.field ? `.${String(i.field)}` : ''} → ${String(i.value)}`;
     case 'take_photo':
       return typeof i.count === 'number' && i.count > 1 ? `Déclenchement × ${i.count}` : 'Déclenchement';
     case 'look_live_view':
@@ -86,15 +92,48 @@ const LiveImage = memo(function LiveImage({
   mark: FocusMark;
   onTap: (nx: number, ny: number) => void;
 }) {
-  const [frame, setFrame] = useState<string | null>(null);
+  // Double tampon : l'image suivante se décode dans un calque caché, puis prend la place de la précédente.
+  // Remplacer la source d'une seule <Image> la vide le temps du décodage, d'où le scintillement.
+  const [layers, setLayers] = useState<[string | null, string | null]>([null, null]);
+  const [front, setFront] = useState<0 | 1>(0);
+  const frontRef = useRef<0 | 1>(0);
+  const loading = useRef(false);
+  const pending = useRef<string | null>(null);
   const [size, setSize] = useState({ w: 1, h: 1 });
   const box = useRef<ComponentRef<typeof View>>(null);
   const origin = useRef({ x: 0, y: 0 });
+
+  const loadIntoBack = useCallback((frame: string) => {
+    loading.current = true;
+    const back = frontRef.current === 0 ? 1 : 0;
+    setLayers((l) => (back === 0 ? [`data:image/jpeg;base64,${frame}`, l[1]] : [l[0], `data:image/jpeg;base64,${frame}`]));
+  }, []);
+
+  const onLayerLoad = useCallback(
+    (index: 0 | 1) => {
+      if (index === frontRef.current) return;
+      frontRef.current = index;
+      setFront(index);
+      loading.current = false;
+      const next = pending.current;
+      pending.current = null;
+      if (next) loadIntoBack(next);
+    },
+    [loadIntoBack],
+  );
+
   useEffect(() => {
-    setFrame(null);
+    setLayers([null, null]);
+    loading.current = false;
+    pending.current = null;
     if (!live) return;
-    return live.subscribe(setFrame);
-  }, [live]);
+    return live.subscribe((frame) => {
+      if (loading.current) pending.current = frame;
+      else loadIntoBack(frame);
+    });
+  }, [live, loadIntoBack]);
+
+  const hasFrame = layers[0] !== null || layers[1] !== null;
   const markColor =
     mark?.state === 'ok' ? colors.ok : mark?.state === 'failed' ? colors.error : mark?.state === 'pending' ? '#ffffff' : '#e2b340';
   return (
@@ -116,13 +155,22 @@ const LiveImage = memo(function LiveImage({
         if (Number.isFinite(x) && Number.isFinite(y)) onTap(x / size.w, y / size.h);
       }}
     >
-      {frame ? (
-        <Image
-          source={{ uri: `data:image/jpeg;base64,${frame}` }}
-          style={StyleSheet.absoluteFill}
-          resizeMode="contain"
-          fadeDuration={0}
-        />
+      {hasFrame ? (
+        ([0, 1] as const).map((i) =>
+          layers[i] ? (
+            <Image
+              key={i}
+              source={{ uri: layers[i]! }}
+              style={[StyleSheet.absoluteFill, { opacity: i === front ? 1 : 0, zIndex: i === front ? 1 : 0 }]}
+              resizeMode="contain"
+              fadeDuration={0}
+              onLoad={() => onLayerLoad(i)}
+              onError={() => {
+                loading.current = false;
+              }}
+            />
+          ) : null,
+        )
       ) : (
         <Text style={styles.viewfinderText}>{live ? 'En attente du live view…' : 'Appareil non connecté'}</Text>
       )}
@@ -346,6 +394,7 @@ function Main() {
           <View style={[styles.dot, { backgroundColor: conn === 'on' ? colors.ok : conn === 'connecting' ? '#e2b340' : colors.dim }]} />
           <Text style={styles.connText}>
             {conn === 'on' ? (status?.model ?? 'Connecté') : conn === 'connecting' ? 'Connexion…' : 'Se connecter'}
+            {conn === 'on' && status?.battery ? <Text style={styles.battery}>{`  ·  batterie ${BATTERY[status.battery] ?? status.battery}`}</Text> : null}
           </Text>
         </Pressable>
         <Pressable onPress={() => setSettingsOpen(true)} hitSlop={12}>
@@ -362,14 +411,12 @@ function Main() {
           <Chip label="Tv" value={st?.tv?.value} onPress={() => setPanelOpen(true)} />
           <Chip label="ISO" value={st?.iso?.value} onPress={() => setPanelOpen(true)} />
           <Chip label="Exp" value={st?.exposure?.value} onPress={() => setPanelOpen(true)} />
-          <Chip label="Batt" value={status?.battery} onPress={() => setPanelOpen(true)} />
-          {conn === 'on' ? (
-            <Pressable style={[styles.chip, styles.chipMore]} onPress={() => setPanelOpen(true)} accessibilityLabel="Tous les réglages">
-              <Text style={styles.chipLabel}>Tout</Text>
-              <Text style={styles.chipValue}>⋯</Text>
-            </Pressable>
-          ) : null}
         </ScrollView>
+        {conn === 'on' ? (
+          <Pressable style={styles.menuBtn} onPress={() => setPanelOpen(true)} accessibilityLabel="Tous les réglages">
+            <Text style={styles.menuBtnIcon}>☰</Text>
+          </Pressable>
+        ) : null}
         <Pressable
           style={({ pressed }) => [styles.shutter, (pressed || conn !== 'on') && styles.shutterPressed]}
           onPress={shutter}
@@ -461,7 +508,11 @@ function Main() {
 export default function App() {
   return (
     <SafeAreaProvider>
-      <Main />
+      {/* Android edge-to-edge : la fenêtre ne se redimensionne plus pour le clavier. Le KeyboardAvoidingView
+          de React Native se trompe alors de hauteur et le champ de saisie passe sous le clavier. */}
+      <KeyboardProvider>
+        <Main />
+      </KeyboardProvider>
     </SafeAreaProvider>
   );
 }
@@ -475,11 +526,13 @@ const styles = StyleSheet.create({
   settingsLink: { color: colors.dim, fontSize: 15 },
   viewfinder: { width: '100%', aspectRatio: 3 / 2, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
   viewfinderText: { color: colors.dim, fontSize: 14 },
-  focusMark: { position: 'absolute', width: 56, height: 56, borderWidth: 2, borderRadius: 6 },
-  bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, gap: 10 },
+  focusMark: { position: 'absolute', width: 56, height: 56, borderWidth: 2, borderRadius: 6, zIndex: 2 },
+  bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, paddingVertical: 10, gap: 8 },
   chips: { flex: 1 },
-  chip: { backgroundColor: colors.panel, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginRight: 6, alignItems: 'center' },
-  chipMore: { borderWidth: 1, borderColor: colors.border },
+  chip: { backgroundColor: colors.panel, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, marginRight: 5, alignItems: 'center' },
+  menuBtn: { width: 42, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel },
+  menuBtnIcon: { color: colors.text, fontSize: 20 },
+  battery: { color: colors.dim, fontSize: 13, fontWeight: '400' },
   chipLabel: { color: colors.dim, fontSize: 10, fontWeight: '700' },
   chipValue: { color: colors.text, fontSize: 14, fontWeight: '600' },
   shutter: { width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },

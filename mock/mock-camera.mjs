@@ -42,6 +42,11 @@ const ROUTES = [
   'shooting/settings/drive',
   'shooting/settings/aeb',
   'shooting/settings/picturestyle',
+  'shooting/settings/picturestyle/standard',
+  'shooting/settings/picturestyle/userdef1/basepicturestyle',
+  'shooting/settings/wbshift',
+  'shooting/settings/wbbracket',
+  'shooting/settings/soundrecording/level',
   'shooting/liveview',
   'shooting/liveview/flip',
   'shooting/liveview/flipdetail',
@@ -51,6 +56,42 @@ const ROUTES = [
 ];
 
 const SENSOR = { width: 6000, height: 4000 };
+
+// Routes en lecture seule dans la liste du vrai boîtier (put: false).
+const READ_ONLY = new Set([
+  'deviceinformation',
+  'devicestatus/storage',
+  'devicestatus/battery',
+  'devicestatus/lens',
+  'devicestatus/temperature',
+  'shooting/settings',
+  'shooting/settings/shootingmodedial',
+  'shooting/settings/afoperation',
+  'shooting/liveview/flip',
+  'shooting/liveview/flipdetail',
+  'event/polling',
+  'event/monitoring',
+]);
+
+function inRange(r, v) {
+  return r && typeof v === 'number' && v >= r.min && v <= r.max;
+}
+
+/** Valide une valeur comme le boîtier : liste, plage, ou objet champ par champ. */
+function validValue(setting, value) {
+  const { ability } = setting;
+  if (Array.isArray(ability)) return ability.includes(value);
+  if (ability && typeof ability.min === 'number') return inRange(ability, value);
+  if (!value || typeof value !== 'object' || !ability) return false;
+  const current = setting.value;
+  if (!current || typeof current !== 'object') return false;
+  for (const k of Object.keys(current)) {
+    if (!(k in value)) return false;
+    const a = ability[k];
+    if (Array.isArray(a) ? !a.includes(value[k]) : !inRange(a, value[k])) return false;
+  }
+  return true;
+}
 
 /**
  * @param {{ mode?: 'm' | 'av', busyShots?: number, outOfFocus?: boolean }} [options]
@@ -67,9 +108,28 @@ export function createMockCamera(options = {}) {
       iso: { value: 'auto', ability: ISO },
       exposure: { value: '+0.0', ability: mode === 'm' ? [] : EXPOSURE },
       wb: { value: 'auto', ability: ['auto', 'daylight', 'shade', 'cloudy', 'tungsten', 'colortemp'] },
-      wbshift: { value: { ba: 0, mg: 0 }, ability: { ba: { min: -9, max: 9 } } },
+      wbshift: { value: { ba: 0, mg: 0 }, ability: { ba: { min: -9, max: 9, step: 1 }, mg: { min: -9, max: 9, step: 1 } } },
+      'picturestyle/standard': {
+        value: { sharpness_strength: 4, sharpness_fineness: 2, sharpness_threshold: 4, contrast: 0, saturation: 0, colortone: 0 },
+        ability: {
+          sharpness_strength: { min: 0, max: 7, step: 1 },
+          sharpness_fineness: { min: 1, max: 5, step: 1 },
+          sharpness_threshold: { min: 1, max: 5, step: 1 },
+          contrast: { min: -4, max: 4, step: 1 },
+          saturation: { min: -4, max: 4, step: 1 },
+          colortone: { min: -4, max: 4, step: 1 },
+        },
+      },
+      'picturestyle/userdef1/basepicturestyle': { value: 'auto', ability: ['auto', 'standard', 'portrait', 'monochrome'] },
+      'soundrecording/level': { value: 0, ability: { min: 0, max: 63, step: 1 } },
       afoperation: { value: 'oneshot', ability: ['oneshot', 'servo'], readOnly: true },
       afmethod: { value: 'face+tracking', ability: ['face+tracking', 'spot', '1point', 'zone'] },
+      picturestyle: { value: 'standard', ability: ['auto', 'standard', 'portrait', 'landscape', 'userdef1'] },
+      stillimagequality: {
+        value: { raw: 'none', jpeg: 'large_fine' },
+        ability: { raw: ['none', 'raw', 'craw'], jpeg: ['none', 'large_fine', 'large_normal', 'small'] },
+      },
+      wbbracket: { value: '0', ability: ['0', 'ba1', 'ba2', 'ba3', 'mg1', 'mg2', 'mg3'] },
       drive: { value: 'single', ability: ['single', 'cont_high', 'self_10sec'] },
     },
     liveView: false,
@@ -118,7 +178,13 @@ export function createMockCamera(options = {}) {
 
       if (url.pathname === '/ccapi' || url.pathname === '/ccapi/') {
         return json(200, {
-          ver100: ROUTES.map((r) => ({ url: `${base}/ccapi/ver100/${r}`, get: true, post: true, put: true, delete: false })),
+          ver100: ROUTES.map((r) => ({
+            url: `${base}/ccapi/ver100/${r}`,
+            get: true,
+            post: true,
+            put: !READ_ONLY.has(r),
+            delete: false,
+          })),
         });
       }
       const prefix = '/ccapi/ver100/';
@@ -131,7 +197,10 @@ export function createMockCamera(options = {}) {
       if (route === 'devicestatus/battery') return json(200, { name: 'LP-E12', kind: 'battery', level: 'high', quality: 'good' });
       if (route === 'devicestatus/lens') return json(200, { name: 'EF-M15-45mm f/3.5-6.3 IS STM' });
 
-      if (route === 'shooting/settings') return json(200, state.settings);
+      if (route === 'shooting/settings') {
+        // Comme le vrai boîtier : les sous-réglages (avec "/") ne figurent pas dans la vue d'ensemble.
+        return json(200, Object.fromEntries(Object.entries(state.settings).filter(([k]) => !k.includes('/'))));
+      }
       if (route.startsWith('shooting/settings/')) {
         const name = route.slice('shooting/settings/'.length);
         const setting = state.settings[name];
@@ -140,9 +209,7 @@ export function createMockCamera(options = {}) {
         if (req.method === 'PUT') {
           if (state.afActive) return json(503, { message: 'During shooting or recording' });
           if (setting.readOnly) return json(405, { message: 'Method Not Allowed' });
-          if (!Array.isArray(setting.ability) || !setting.ability.includes(body.value)) {
-            return json(400, { message: 'Invalid parameter' });
-          }
+          if (!validValue(setting, body.value)) return json(400, { message: 'Invalid parameter' });
           setting.value = body.value;
           return json(200, { value: setting.value });
         }

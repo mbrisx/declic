@@ -37,6 +37,26 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: 'get_detail_settings',
+    description:
+      "Lit les réglages détaillés : décalage de balance des blancs (wbshift : ba bleu/ambre, mg magenta/vert), paramètres des styles d'image (picturestyle/<style> : netteté, contraste, saturation, teinte), qualité d'image (stillimagequality : raw, jpeg), sous-réglages du son. Donne pour chaque champ sa valeur et ses valeurs ou bornes possibles.",
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'set_detail_setting',
+    description:
+      "Change un champ d'un réglage détaillé lu avec get_detail_settings. path est le chemin (ex. wbshift, picturestyle/standard, stillimagequality, soundrecording/level), field le nom du champ (ex. mg, contrast, raw) ou null pour un réglage à valeur unique, value la nouvelle valeur.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string' },
+        field: { type: ['string', 'null'] },
+        value: { type: ['string', 'number'] },
+      },
+      required: ['path', 'value'],
+    },
+  },
+  {
     name: 'take_photo',
     description:
       "Déclenche. count permet une rafale lente (1 à 10 photos), interval_s l'intervalle entre deux photos. af=false déclenche sans refaire la mise au point.",
@@ -143,6 +163,31 @@ export async function executeTool(
     case 'set_setting': {
       const applied = await ctx.cam.setSetting(String(input.name ?? ''), String(input.value ?? ''));
       const detail = `${String(input.name)} = ${applied}`;
+      ctx.onAction?.('setting', detail);
+      return `OK : ${detail}`;
+    }
+    case 'get_detail_settings': {
+      const details = await ctx.cam.detailSettings();
+      return JSON.stringify(
+        details.map((d) => ({
+          path: d.path,
+          champs: d.fields.map((f) =>
+            f.kind === 'range'
+              ? { field: f.key, valeur: f.value, min: f.min, max: f.max, pas: f.step }
+              : f.kind === 'list'
+                ? { field: f.key, valeur: f.value, valeurs_possibles: f.options }
+                : { field: f.key, valeur: f.value, modifiable: false },
+          ),
+        })),
+      );
+    }
+    case 'set_detail_setting': {
+      const path = String(input.path ?? '');
+      const field = input.field === null || input.field === undefined || input.field === '' ? null : String(input.field);
+      const raw = input.value;
+      const value = typeof raw === 'number' ? raw : String(raw ?? '');
+      const applied = await ctx.cam.setDetail(path, field, value);
+      const detail = `${path}${field ? `.${field}` : ''} = ${applied}`;
       ctx.onAction?.('setting', detail);
       return `OK : ${detail}`;
     }

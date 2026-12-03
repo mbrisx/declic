@@ -3,18 +3,23 @@
   "version": "1.0.0",
   "main": "index.ts",
   "dependencies": {
-    "expo": "~58.1.0",
+    "expo": "~58.1.1",
     "expo-build-properties": "~58.0.12",
     "expo-keep-awake": "~58.0.4",
     "expo-secure-store": "~58.0.3",
     "expo-status-bar": "~58.0.5",
     "react": "19.3.0",
     "react-native": "0.88.1",
-    "react-native-safe-area-context": "~5.11.1"
+    "react-native-keyboard-controller": "1.22.7",
+    "react-native-reanimated": "4.7.1",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/react": "~19.3.0",
+    "eslint": "^9.0.0",
+    "eslint-config-expo": "~58.0.4",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3"
   },
@@ -25,7 +30,8 @@
     "web": "expo start --web",
     "mock": "node mock/mock-camera.mjs",
     "test": "tsx tests/run.ts",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tests"
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
+    "lint": "expo lint"
   },
   "private": true
 }

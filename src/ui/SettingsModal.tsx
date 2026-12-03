@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Ccapi } from '../core/ccapi';
+import { listModels, type ModelInfo } from '../core/llm';
 import { num, type AppSettings } from '../settings';
 import { colors } from './theme';
 
@@ -41,18 +43,105 @@ function Field(props: {
   );
 }
 
+function ModelPicker(props: {
+  label: string;
+  hint: string;
+  value: string;
+  models: ModelInfo[] | null;
+  loading: boolean;
+  error: string | null;
+  onLoad: () => void;
+  onChange: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const current = props.models?.find((m) => m.id === props.value);
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{props.label}</Text>
+      <Pressable
+        style={styles.picker}
+        onPress={() => {
+          if (!props.models && !props.loading) props.onLoad();
+          setOpen(!open);
+        }}
+      >
+        <View style={styles.pickerText}>
+          <Text style={styles.pickerName}>{current?.display_name ?? props.value}</Text>
+          {current ? <Text style={styles.pickerId}>{current.id}</Text> : null}
+        </View>
+        <Text style={styles.pickerChevron}>{open ? '▴' : '▾'}</Text>
+      </Pressable>
+      <Text style={styles.hint}>{props.hint}</Text>
+      {open ? (
+        <View style={styles.pickerList}>
+          {props.loading ? <ActivityIndicator color={colors.dim} style={styles.pickerLoading} /> : null}
+          {props.error ? (
+            <>
+              <Text style={styles.pickerError}>{props.error}</Text>
+              <TextInput
+                style={styles.input}
+                value={props.value}
+                onChangeText={props.onChange}
+                placeholder="identifiant du modèle"
+                placeholderTextColor={colors.dim}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </>
+          ) : null}
+          {(props.models ?? []).map((m) => {
+            const selected = m.id === props.value;
+            return (
+              <Pressable
+                key={m.id}
+                style={[styles.pickerItem, selected && styles.pickerItemSelected]}
+                onPress={() => {
+                  props.onChange(m.id);
+                  setOpen(false);
+                }}
+              >
+                <Text style={[styles.pickerName, selected && styles.pickerNameSelected]}>{m.display_name}</Text>
+                <Text style={styles.pickerId}>{m.id}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState(settings);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [models, setModels] = useState<ModelInfo[] | null>(null);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (visible) {
-      setDraft(settings);
-      setTestResult(null);
+  const loadModels = useCallback(async (apiKey: string) => {
+    if (!apiKey.trim()) {
+      setModelsError("Saisis d'abord la clé API pour charger la liste des modèles.");
+      return;
     }
-  }, [visible, settings]);
+    setModelsLoading(true);
+    setModelsError(null);
+    try {
+      setModels(await listModels({ apiKey: apiKey.trim() }));
+    } catch (e) {
+      setModelsError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
+  // Réinitialisé à chaque ouverture (onShow), pas dans un effet.
+  const onShow = () => {
+    setDraft(settings);
+    setTestResult(null);
+    if (settings.apiKey.trim()) void loadModels(settings.apiKey);
+  };
 
   const set = (key: keyof AppSettings) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
 
@@ -72,7 +161,7 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={onShow}>
       <View style={[styles.root, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
         <View style={styles.header}>
           <Text style={styles.title}>Réglages</Text>
@@ -80,7 +169,7 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
             <Text style={styles.close}>Fermer</Text>
           </Pressable>
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+        <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} bottomOffset={24}>
           <Text style={styles.section}>Appareil</Text>
           <Field
             label="Adresse IP du boîtier"
@@ -107,8 +196,26 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
             hint="Stockée chiffrée sur ce téléphone, envoyée uniquement à api.anthropic.com."
             secure
           />
-          <Field label="Modèle pour les commandes" value={draft.commandModel} onChange={set('commandModel')} />
-          <Field label="Modèle pour le mode auto" value={draft.autoModel} onChange={set('autoModel')} />
+          <ModelPicker
+            label="Modèle pour les commandes"
+            hint="Un modèle plus capable comprend mieux les demandes complexes."
+            value={draft.commandModel}
+            models={models}
+            loading={modelsLoading}
+            error={modelsError}
+            onLoad={() => void loadModels(draft.apiKey)}
+            onChange={set('commandModel')}
+          />
+          <ModelPicker
+            label="Modèle pour le mode auto"
+            hint="Appelé à chaque analyse : un modèle rapide et peu coûteux convient."
+            value={draft.autoModel}
+            models={models}
+            loading={modelsLoading}
+            error={modelsError}
+            onLoad={() => void loadModels(draft.apiKey)}
+            onChange={set('autoModel')}
+          />
 
           <Text style={styles.section}>Mode auto</Text>
           <Field
@@ -123,7 +230,7 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
           <Pressable style={styles.primary} onPress={() => onSave(draft)}>
             <Text style={styles.primaryText}>Enregistrer</Text>
           </Pressable>
-        </ScrollView>
+        </KeyboardAwareScrollView>
       </View>
     </Modal>
   );
@@ -140,6 +247,17 @@ const styles = StyleSheet.create({
   label: { color: colors.text, fontSize: 14, marginBottom: 6 },
   input: { backgroundColor: colors.panel, color: colors.text, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, borderWidth: 1, borderColor: colors.border },
   hint: { color: colors.dim, fontSize: 12, marginTop: 4 },
+  picker: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 10 },
+  pickerText: { flex: 1 },
+  pickerName: { color: colors.text, fontSize: 16 },
+  pickerNameSelected: { color: colors.accent, fontWeight: '700' },
+  pickerId: { color: colors.dim, fontSize: 12, marginTop: 2 },
+  pickerChevron: { color: colors.dim, fontSize: 16, marginLeft: 8 },
+  pickerList: { marginTop: 6, borderRadius: 10, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
+  pickerItem: { paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.bg },
+  pickerItemSelected: { backgroundColor: colors.panel },
+  pickerLoading: { marginVertical: 10 },
+  pickerError: { color: colors.error, fontSize: 13, padding: 10 },
   secondary: { borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '600' },
   result: { fontSize: 13, marginTop: 8 },

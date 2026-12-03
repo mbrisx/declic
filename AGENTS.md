@@ -39,3 +39,12 @@ Docs: https://docs.expo.dev/eas/index.md
 - If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
 - Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
 - Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+
+## Clavier (Android edge-to-edge)
+
+Problème déjà rencontré sur Beitly puis sur Déclic : sur Android, les apps Expo sont edge-to-edge, la fenêtre ne se redimensionne plus quand le clavier s'ouvre, et le `KeyboardAvoidingView` de React Native laisse le champ de saisie sous le clavier.
+
+- Utiliser `react-native-keyboard-controller` (installé avec `npx expo install`, avec `react-native-reanimated` et `react-native-worklets`) : `KeyboardProvider` à la racine, son `KeyboardAvoidingView` (`behavior="padding"`) autour des écrans avec une zone de saisie en bas, et `KeyboardAwareScrollView` pour les formulaires.
+- Ne pas combiner avec `softwareKeyboardLayoutMode: "pan"`.
+- Le module ne tourne pas dans Expo Go : tester sur un build (APK EAS ou development build).
+- Avant de livrer un écran avec un champ texte, vérifier qu'il reste visible clavier ouvert, en bas d'écran comme dans les modales.

@@ -134,24 +134,28 @@ export class Autopilot implements AutoController {
         const frame = await this.live.frame(1000);
         if (!alive()) return;
         const elapsed = Math.round((Date.now() - startedAt) / 1000);
+        // Instructions et consigne : fixes pendant tout le mode auto, donc mises en cache.
+        // Réglages, journal et image changent à chaque analyse : ils vont dans le message.
         const system = `Tu surveilles le live view d'un Canon EOS M50 Mark II et tu appliques la consigne de l'utilisateur, image après image.
 
 Consigne : ${instruction}
+
+À chaque image, choisis exactement une action en appelant un seul outil : shoot, adjust, wait ou finish. Ne déclenche que si la consigne est clairement remplie sur l'image, et pas deux fois pour la même situation sauf si la consigne le demande. Pour adjust, prends une valeur parmi les valeurs possibles indiquées. Une raison courte suffit.`;
+        const context = `Image à t = ${elapsed} s.
 
 Réglages actuels :
 ${settingsText}
 
 Photos déjà prises : ${this.state.shots} sur ${maxShots} autorisées.
 Journal récent :
-${journal.length > 0 ? journal.join('\n') : '(vide)'}
-
-Choisis exactement une action avec un outil. Ne déclenche que si la consigne est clairement remplie sur l'image, et pas deux fois pour la même situation sauf si la consigne le demande. Une raison courte suffit.`;
+${journal.length > 0 ? journal.join('\n') : '(vide)'}`;
         const res = await callClaude(this.llm(), {
           system,
-          messages: [{ role: 'user', content: [image(frame), { type: 'text', text: `Image à t = ${elapsed} s.` }] }],
+          messages: [{ role: 'user', content: [image(frame), { type: 'text', text: context }] }],
           tools: AUTO_TOOLS,
-          toolChoice: { type: 'any' },
-          maxTokens: 300,
+          // "auto" et non "any" : les modèles 5.5 réfléchissent par défaut, et la consigne impose déjà un outil.
+          toolChoice: { type: 'auto' },
+          maxTokens: 1024,
         });
         if (!alive()) return;
         errors = 0;

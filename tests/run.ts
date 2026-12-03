@@ -10,17 +10,18 @@ import { Autopilot, type AutoState } from '../src/core/autopilot';
 import { base64ToBytes, bytesToBase64, sleep } from '../src/core/base64';
 import { Ccapi, CcapiError, matchOption, parseLiveViewInfo } from '../src/core/ccapi';
 import { LiveView } from '../src/core/liveview';
-import type { ContentBlock, LlmResponse } from '../src/core/llm';
+import { listModels, type ContentBlock, type LlmResponse } from '../src/core/llm';
 import { executeTool, type AutoController } from '../src/core/tools';
 
 interface Recorded {
   headers: Record<string, string | string[] | undefined>;
   body: {
     model: string;
-    system: string;
+    system: unknown;
     messages: { role: string; content: string | ContentBlock[] }[];
-    tools?: { name: string }[];
+    tools?: { name: string; cache_control?: unknown }[];
     tool_choice?: { type: string };
+    cache_control?: unknown;
   };
 }
 
@@ -298,6 +299,85 @@ const tests: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'réglages détaillés : décalage de balance des blancs, style d’image, qualité, niveau sonore',
+    async () => {
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const details = await cam.detailSettings();
+        const byPath = Object.fromEntries(details.map((d) => [d.path, d]));
+        assert.deepEqual(Object.keys(byPath).sort(), [
+          'picturestyle/standard',
+          'picturestyle/userdef1/basepicturestyle',
+          'soundrecording/level',
+          'stillimagequality',
+          'wbshift',
+        ]);
+        assert.deepEqual(byPath.wbshift.fields[0], { key: 'ba', kind: 'range', value: 0, min: -9, max: 9, step: 1 });
+        assert.equal(byPath['soundrecording/level'].fields[0].key, null);
+        assert.equal(byPath.stillimagequality.fields[1].kind, 'list');
+
+        assert.equal(await cam.setDetail('wbshift', 'mg', -3), '-3');
+        assert.deepEqual(mock.state.settings.wbshift.value, { ba: 0, mg: -3 }, 'les autres champs sont conservés');
+        assert.equal(await cam.setDetail('picturestyle/standard', 'contrast', 2), '2');
+        assert.equal((mock.state.settings['picturestyle/standard'].value as Record<string, number>).contrast, 2);
+        assert.equal(await cam.setDetail('stillimagequality', 'raw', 'CRAW'), 'craw');
+        assert.equal(await cam.setDetail('soundrecording/level', null, 40), '40');
+        assert.equal(mock.state.settings['soundrecording/level'].value, 40);
+        await assert.rejects(cam.setDetail('wbshift', 'ba', 12), /de -9 à 9/);
+
+        // Les réglages simples restent dans la liste principale, pas dans les détails.
+        const simple = (await cam.allSettings()).map((e) => e.name);
+        assert.ok(simple.includes('wbbracket') && simple.includes('picturestyle'));
+        assert.ok(!simple.includes('wbshift') && !simple.includes('stillimagequality'));
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'liste des modèles : pagination, modèles retirés exclus, clé envoyée',
+    async () => {
+      const seen: string[] = [];
+      const server: Server = createServer((req, res) => {
+        seen.push(`${req.url} ${req.headers['x-api-key']}`);
+        const page2 = (req.url ?? '').includes('after_id=claude-sonnet-5-5');
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify(
+            page2
+              ? { data: [{ id: 'claude-haiku-5-5', display_name: 'Claude Haiku 5.5', lifecycle: 'active' }], has_more: false }
+              : {
+                  data: [
+                    { id: 'claude-opus-5-5', display_name: 'Claude Opus 5.5', lifecycle: 'active' },
+                    { id: 'claude-old', display_name: 'Ancien', lifecycle: 'deprecated' },
+                    { id: 'claude-sonnet-5-5', display_name: 'Claude Sonnet 5.5', lifecycle: 'active' },
+                  ],
+                  has_more: true,
+                  last_id: 'claude-sonnet-5-5',
+                },
+          ),
+        );
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+      try {
+        const port = (server.address() as AddressInfo).port;
+        const models = await listModels({ apiKey: 'cle', baseUrl: `http://127.0.0.1:${port}` });
+        assert.deepEqual(
+          models.map((m) => m.id),
+          ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+        );
+        assert.equal(seen.length, 2);
+        assert.match(seen[0], /^\/v1\/models\?limit=100 cle$/);
+        await assert.rejects(listModels({ apiKey: '' }), /clé API/);
+      } finally {
+        await new Promise<void>((r) => server.close(() => r()));
+      }
+    },
+  ],
+  [
     'ccapi : boîtier injoignable',
     async () => {
       const cam = new Ccapi('127.0.0.1', 9, undefined, 500);
@@ -353,10 +433,54 @@ const tests: [string, () => Promise<void>][] = [
         assert.equal(failed.is_error, true);
         assert.match(String(failed.content), /Valeurs possibles/);
 
-        // Trois images demandées, deux seulement gardées dans le contexte.
+        // Trois images dans la même commande : toutes gardées tant que la commande n'est pas finie.
         const last = llm.received[llm.received.length - 1].body.messages;
-        assert.equal(imagesIn(last), 2);
+        assert.equal(imagesIn(last), 3);
         assert.equal(llm.received.length, 7);
+      } finally {
+        await llm.close();
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'agent : blocs de réflexion intacts pendant une commande, retirés seulement en allégeant entre deux',
+    async () => {
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      const think = (n: number): ContentBlock => ({ type: 'thinking', thinking: '', signature: `sig-${n}` });
+      const llm = await fakeLlm([
+        turn(think(1), use('a', 'look_live_view')),
+        turn(think(2), use('b', 'look_live_view')),
+        turn(think(3), use('c', 'look_live_view')),
+        turn(think(4), { type: 'text', text: 'Vu.' }),
+        turn({ type: 'text', text: 'OK.' }),
+      ]);
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const agent = new Agent(llm.config, { cam, live: new LiveView(cam), auto: noAuto });
+        assert.equal(await agent.send('Regarde trois fois'), 'Vu.');
+
+        // Pendant la commande, chaque requête prolonge exactement la précédente (sinon : signature invalide).
+        for (let i = 1; i < 4; i++) {
+          const prev = llm.received[i - 1].body.messages;
+          const cur = llm.received[i].body.messages;
+          assert.equal(JSON.stringify(cur.slice(0, prev.length)), JSON.stringify(prev), `requête ${i}`);
+        }
+        assert.equal(imagesIn(llm.received[3].body.messages), 3, 'aucune image retirée pendant la commande');
+
+        // Cache de prompt : dernier outil, instructions et cache automatique.
+        const first = llm.received[0].body;
+        assert.deepEqual(first.cache_control, { type: 'ephemeral' });
+        assert.deepEqual(first.tools?.[first.tools.length - 1].cache_control, { type: 'ephemeral' });
+        assert.equal(first.tools?.[0].cache_control, undefined);
+
+        // Commande suivante : historique allégé, et plus aucun bloc de réflexion des tours précédents.
+        assert.equal(await agent.send('Et maintenant ?'), 'OK.');
+        const next = llm.received[4].body.messages;
+        assert.equal(imagesIn(next), 2);
+        assert.ok(!JSON.stringify(next).includes('"thinking"'), 'réflexions précédentes retirées');
       } finally {
         await llm.close();
         await mock.close();
@@ -431,11 +555,15 @@ const tests: [string, () => Promise<void>][] = [
         assert.equal(actions.filter((a) => a.startsWith('shot:')).length, 2);
 
         const req = llm.received[3].body;
-        assert.deepEqual(req.tool_choice, { type: 'any' });
+        assert.deepEqual(req.tool_choice, { type: 'auto' });
         assert.equal(imagesIn(req.messages), 1);
-        assert.match(req.system, /Consigne : Déclenche quand quelqu’un sourit/);
-        assert.match(req.system, /iso = 1600/, 'les réglages sont relus après un changement');
-        assert.match(req.system, /personne dans le cadre/, 'le journal est transmis');
+        const sys = req.system as unknown as { text: string; cache_control?: unknown }[];
+        assert.match(sys[0].text, /Consigne : Déclenche quand quelqu’un sourit/);
+        assert.deepEqual(sys[0].cache_control, { type: 'ephemeral' }, 'instructions mises en cache');
+        assert.doesNotMatch(sys[0].text, /t = \d+ s/, 'rien de variable dans la partie mise en cache');
+        const ctxText = JSON.stringify(req.messages);
+        assert.match(ctxText, /iso = 1600/, 'les réglages sont relus après un changement');
+        assert.match(ctxText, /personne dans le cadre/, 'le journal est transmis');
         assert.equal(auto.stop(), "Le mode auto n'était pas actif.");
       } finally {
         await llm.close();

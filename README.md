@@ -47,7 +47,7 @@ npm run mock        # faux boîtier CCAPI sur le port 8080
 Saisir l'IP du PC dans les réglages de l'app. Le faux boîtier répond aux réglages, au déclenchement, au live view (image fixe) et à la lecture de la dernière photo.
 
 ```bash
-npm test            # 13 tests du coeur contre le faux boîtier et une fausse API d'IA
+npm test            # 16 tests du coeur contre le faux boîtier et une fausse API d'IA
 npm run typecheck
 ```
 
@@ -61,6 +61,7 @@ npm run typecheck
 | `look_live_view` | L'IA voit l'image du viseur |
 | `review_last_photo` | L'IA voit la dernière photo de la carte |
 | `focus` | Autofocus ou déplacement manuel de la mise au point |
+| `get_detail_settings` / `set_detail_setting` | Réglages détaillés : décalage de balance des blancs, paramètres des styles d'image, qualité d'image, son |
 | `focus_on_point` | Place le collimateur AF sur un sujet repéré dans le live view, puis autofocus |
 | `record_video` | Début et fin d'enregistrement |
 | `start_auto_mode` / `stop_auto_mode` | Mode auto par vision |

@@ -23,31 +23,64 @@ const MAX_STEPS = 14;
 const MAX_HISTORY = 40;
 const IMAGES_KEPT = 2;
 
-/** Retire les images des anciens résultats d'outils pour limiter la taille des requêtes. */
-function pruneImages(history: Message[]): void {
-  let kept = 0;
-  for (let i = history.length - 1; i >= 0; i--) {
-    const m = history[i];
+function countImages(history: Message[]): number {
+  let n = 0;
+  for (const m of history) {
     if (typeof m.content === 'string') continue;
     for (const block of m.content) {
-      if (block.type !== 'tool_result' || typeof block.content === 'string') continue;
-      block.content = block.content.map((b): ContentBlock => {
-        if (b.type !== 'image') return b;
-        kept++;
-        return kept > IMAGES_KEPT ? { type: 'text', text: '[image retirée du contexte]' } : b;
-      });
+      if (block.type === 'tool_result' && typeof block.content !== 'string') {
+        n += block.content.filter((b) => b.type === 'image').length;
+      }
     }
   }
+  return n;
 }
 
-/** Raccourcit l'historique sans séparer un appel d'outil de son résultat. */
-function trimHistory(history: Message[]): Message[] {
-  if (history.length <= MAX_HISTORY) return history;
-  for (let i = history.length - MAX_HISTORY; i < history.length; i++) {
-    const m = history[i];
-    if (m.role === 'user' && typeof m.content === 'string') return history.slice(i);
+/**
+ * Allège l'historique entre deux commandes : retire les anciennes images et les tours les plus anciens.
+ *
+ * Les blocs de réflexion (thinking) sont liés au contenu qui les précède : toute modification d'un message
+ * antérieur les invalide (« Invalid signature in thinking block »). On n'allège donc jamais pendant une
+ * commande, et quand on allège, on retire aussi tous les blocs de réflexion des tours précédents, ce que
+ * l'API autorise hors d'un tour d'outils.
+ */
+function compact(history: Message[]): Message[] {
+  if (countImages(history) <= IMAGES_KEPT && history.length <= MAX_HISTORY) return history;
+  let out = history;
+  if (out.length > MAX_HISTORY) {
+    for (let i = out.length - MAX_HISTORY; i < out.length; i++) {
+      const m = out[i];
+      if (m.role === 'user' && typeof m.content === 'string') {
+        out = out.slice(i);
+        break;
+      }
+    }
   }
-  return history;
+  let kept = 0;
+  const pruned: Message[] = [];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const m = out[i];
+    if (typeof m.content === 'string') {
+      pruned.unshift(m);
+      continue;
+    }
+    let content = m.content
+      .filter((b) => b.type !== 'thinking' && b.type !== 'redacted_thinking')
+      .map((block): ContentBlock => {
+        if (block.type !== 'tool_result' || typeof block.content === 'string') return block;
+        return {
+          ...block,
+          content: block.content.map((b): ContentBlock => {
+            if (b.type !== 'image') return b;
+            kept++;
+            return kept > IMAGES_KEPT ? { type: 'text', text: '[image retirée du contexte]' } : b;
+          }),
+        };
+      });
+    if (content.length === 0) content = [{ type: 'text', text: '(suite)' }];
+    pruned.unshift({ role: m.role, content });
+  }
+  return pruned;
 }
 
 /** Boucle de commande en langage naturel : le modèle appelle les outils jusqu'à avoir fini. */
@@ -67,18 +100,18 @@ export class Agent {
   async send(text: string, onEvent?: (e: AgentEvent) => void): Promise<string> {
     if (this.busy) throw new Error('Une commande est déjà en cours.');
     this.busy = true;
-    const checkpoint = this.history.length;
+    const before = this.history;
     try {
+      // L'historique n'est allégé qu'ici, avant la commande, jamais pendant (voir compact).
+      this.history = [...compact(this.history)];
       this.history.push({ role: 'user', content: text });
       for (let step = 0; step < MAX_STEPS; step++) {
-        pruneImages(this.history);
         const res = await callClaude(this.llm(), { system: SYSTEM, messages: this.history, tools: TOOLS });
         this.history.push({ role: 'assistant', content: res.content });
         const calls = res.content.filter(
           (b): b is Extract<ContentBlock, { type: 'tool_use' }> => b.type === 'tool_use',
         );
         if (calls.length === 0) {
-          this.history = trimHistory(this.history);
           const reply = res.content
             .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
             .map((b) => b.text)
@@ -105,7 +138,7 @@ export class Agent {
       return "J'ai atteint la limite d'étapes pour cette commande. Reformule en plus court.";
     } catch (e) {
       // Un tour interrompu laisserait un appel d'outil sans résultat : on revient à l'état précédent.
-      this.history.length = checkpoint;
+      this.history = before;
       throw e;
     } finally {
       this.busy = false;

@@ -23,6 +23,66 @@ export interface SettingEntry extends SettingInfo {
 
 export type FocusResult = 'ok' | 'failed' | 'unknown';
 
+/** Un champ d'un réglage détaillé : liste de valeurs, plage numérique, ou valeur non modifiable. */
+export type SettingField =
+  | { key: string | null; kind: 'list'; value: string; options: string[] }
+  | { key: string | null; kind: 'range'; value: number; min: number; max: number; step: number }
+  | { key: string | null; kind: 'fixed'; value: string };
+
+/** Réglage détaillé (sous-chemin ou valeur composée), par ex. "wbshift" ou "picturestyle/standard". */
+export interface DetailSetting {
+  path: string;
+  fields: SettingField[];
+}
+
+function asRange(a: unknown): { min: number; max: number; step: number } | null {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+  const r = a as { min?: unknown; max?: unknown; step?: unknown };
+  if (typeof r.min !== 'number' || typeof r.max !== 'number') return null;
+  return { min: r.min, max: r.max, step: typeof r.step === 'number' && r.step > 0 ? r.step : 1 };
+}
+
+function asOptions(a: unknown): string[] | null {
+  if (!Array.isArray(a)) return null;
+  const list = a.filter((x) => typeof x === 'string' || typeof x === 'number').map(String);
+  return list.length > 0 || a.length === 0 ? list : null;
+}
+
+function makeField(key: string | null, value: unknown, ability: unknown): SettingField {
+  const range = asRange(ability);
+  if (range && typeof value === 'number') return { key, kind: 'range', value, ...range };
+  const options = asOptions(ability);
+  if (options && options.length > 0 && (typeof value === 'string' || typeof value === 'number')) {
+    return { key, kind: 'list', value: String(value), options };
+  }
+  return { key, kind: 'fixed', value: typeof value === 'object' ? JSON.stringify(value) : String(value) };
+}
+
+/** Lit un réglage au format CCAPI { value, ability }, simple ou composé. */
+export function parseDetail(path: string, raw: unknown): DetailSetting | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as { value?: unknown; ability?: unknown };
+  if (r.value === undefined || r.value === null) return null;
+  if (typeof r.value !== 'object') return { path, fields: [makeField(null, r.value, r.ability)] };
+  const value = r.value as Record<string, unknown>;
+  let ability: Record<string, unknown> = {};
+  if (Array.isArray(r.ability)) {
+    // Variante décrite par la référence : liste de combinaisons possibles → valeurs possibles par champ.
+    for (const combo of r.ability) {
+      if (!combo || typeof combo !== 'object') continue;
+      for (const [k, v] of Object.entries(combo as Record<string, unknown>)) {
+        const list = (ability[k] as string[] | undefined) ?? [];
+        if (!list.includes(String(v))) list.push(String(v));
+        ability[k] = list;
+      }
+    }
+  } else if (r.ability && typeof r.ability === 'object') {
+    ability = r.ability as Record<string, unknown>;
+  }
+  const fields = Object.keys(value).map((k) => makeField(k, value[k], ability[k]));
+  return fields.length > 0 ? { path, fields } : null;
+}
+
 export interface CameraStatus {
   model?: string;
   firmware?: string;
@@ -156,6 +216,14 @@ function toSettingInfo(raw: unknown): SettingInfo | null {
   return { value: String(r.value), options };
 }
 
+function safeParse(v: string): unknown {
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+}
+
 /**
  * Client de la Camera Control API Canon (HTTP sur le Wi-Fi du boîtier).
  * Les requêtes sont sérialisées : le boîtier répond "busy" quand on le sollicite en parallèle.
@@ -165,6 +233,7 @@ export class Ccapi {
   private fetchImpl: FetchLike;
   private timeoutMs: number;
   private routes = new Map<string, string>();
+  private writable = new Set<string>();
   private chain: Promise<unknown> = Promise.resolve();
   private lastAdded: string | null = null;
 
@@ -248,13 +317,14 @@ export class Ccapi {
   async connect(): Promise<{ routes: number }> {
     const root = await this.request<Record<string, unknown>>('GET', '/ccapi', { retries: 1 });
     this.routes.clear();
+    this.writable.clear();
     const versions = Object.keys(root)
       .filter((k) => /^ver\d+$/.test(k))
       .sort((a, b) => parseInt(a.slice(3), 10) - parseInt(b.slice(3), 10));
     for (const ver of versions) {
       const list = root[ver];
       if (!Array.isArray(list)) continue;
-      for (const entry of list as { url?: string; path?: string }[]) {
+      for (const entry of list as { url?: string; path?: string; put?: boolean }[]) {
         const full = entry?.path ?? entry?.url;
         if (typeof full !== 'string') continue;
         const i = full.indexOf(`/ccapi/${ver}/`);
@@ -262,6 +332,7 @@ export class Ccapi {
         const suffix = full.slice(i + `/ccapi/${ver}/`.length);
         // La version la plus ancienne suffit : on ne remplace pas une route déjà connue.
         if (!this.routes.has(suffix)) this.routes.set(suffix, full.slice(i));
+        if (entry.put === true) this.writable.add(suffix);
       }
     }
     return { routes: this.routes.size };
@@ -346,15 +417,77 @@ export class Ccapi {
     if (exact === null) {
       throw new CcapiError(`Valeur "${value}" refusée pour ${key}. Valeurs possibles : ${current.options.join(', ')}`);
     }
+    await this.put(path, exact);
+    return exact;
+  }
+
+  /** Écrit une valeur ; un autofocus resté actif ("During shooting or recording") est relâché puis on réessaie. */
+  private async put(path: string, value: unknown): Promise<void> {
     try {
-      await this.request('PUT', path, { body: { value: exact }, retries: 1 });
+      await this.request('PUT', path, { body: { value }, retries: 1 });
     } catch (e) {
-      // Un autofocus resté actif bloque les réglages ("During shooting or recording") : on le relâche et on réessaie.
       if (!(e instanceof CcapiError) || e.status !== 503 || !/during shooting/i.test(e.message)) throw e;
       await this.releaseControls();
-      await this.request('PUT', path, { body: { value: exact } });
+      await this.request('PUT', path, { body: { value } });
     }
-    return exact;
+  }
+
+  /**
+   * Réglages détaillés : valeurs composées (décalage de balance des blancs, paramètres des styles d'image,
+   * qualité d'image) et sous-réglages (son, base des styles utilisateur). Un appel par réglage.
+   */
+  async detailSettings(): Promise<DetailSetting[]> {
+    const prefix = 'shooting/settings/';
+    const all = await this.request<Record<string, unknown>>('GET', this.path('shooting/settings'));
+    const simple = new Set(Object.keys(all).filter((k) => toSettingInfo(all[k]) !== null && asOptions((all[k] as { ability?: unknown }).ability) !== null));
+    const out: DetailSetting[] = [];
+    for (const suffix of this.routes.keys()) {
+      if (!suffix.startsWith(prefix) || !this.writable.has(suffix)) continue;
+      const name = suffix.slice(prefix.length);
+      if (simple.has(name)) continue;
+      try {
+        const detail = parseDetail(name, await this.request<unknown>('GET', this.path(suffix), { retries: 1 }));
+        if (detail) out.push(detail);
+      } catch {
+        // réglage indisponible dans le mode actuel : on l'ignore
+      }
+    }
+    return out;
+  }
+
+  /** Change un champ d'un réglage détaillé (field = null pour un réglage à valeur unique). */
+  async setDetail(path: string, field: string | null, value: string | number): Promise<string> {
+    const full = this.path(`shooting/settings/${path}`);
+    const current = parseDetail(path, await this.request<unknown>('GET', full));
+    if (!current) throw new CcapiError(`Réglage inconnu du boîtier : ${path}`);
+    const target = current.fields.find((f) => f.key === field);
+    if (!target) throw new CcapiError(`Champ inconnu pour ${path} : ${field}`);
+    let next: string | number;
+    if (target.kind === 'range') {
+      const n = typeof value === 'number' ? value : parseFloat(String(value));
+      if (!Number.isFinite(n) || n < target.min || n > target.max) {
+        throw new CcapiError(`Valeur hors plage pour ${path}${field ? `.${field}` : ''} : de ${target.min} à ${target.max}.`);
+      }
+      next = Math.round((n - target.min) / target.step) * target.step + target.min;
+    } else if (target.kind === 'list') {
+      const exact = matchOption(String(value), target.options);
+      if (exact === null) throw new CcapiError(`Valeur "${value}" refusée. Valeurs possibles : ${target.options.join(', ')}`);
+      next = exact;
+    } else {
+      throw new CcapiError(`${path}${field ? `.${field}` : ''} n'est pas modifiable.`);
+    }
+    if (field === null) {
+      await this.put(full, next);
+    } else {
+      const whole: Record<string, unknown> = {};
+      for (const f of current.fields) {
+        if (f.key === null) continue;
+        whole[f.key] = f.kind === 'fixed' ? safeParse(f.value) : f.value;
+      }
+      whole[field] = next;
+      await this.put(full, whole);
+    }
+    return String(next);
   }
 
   /** Arrête un autofocus en cours et relâche le déclencheur, en ignorant les refus. */

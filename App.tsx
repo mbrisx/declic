@@ -1,0 +1,429 @@
+import { useKeepAwake } from 'expo-keep-awake';
+import { StatusBar } from 'expo-status-bar';
+import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import {
+  ActivityIndicator,
+  AppState,
+  Image,
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Agent, type AgentEvent } from './src/core/agent';
+import { Autopilot, type AutoState } from './src/core/autopilot';
+import { Ccapi, type CameraStatus } from './src/core/ccapi';
+import { LiveView } from './src/core/liveview';
+import { DEFAULT_SETTINGS, loadSettings, num, saveSettings, type AppSettings } from './src/settings';
+import { SettingsModal } from './src/ui/SettingsModal';
+import { colors } from './src/ui/theme';
+
+type LogKind = 'user' | 'ai' | 'action' | 'error' | 'info';
+interface LogLine {
+  id: number;
+  kind: LogKind;
+  text: string;
+}
+type Conn = 'off' | 'connecting' | 'on';
+
+interface Session {
+  cam: Ccapi;
+  live: LiveView;
+  auto: Autopilot;
+  agent: Agent;
+}
+
+const SUGGESTIONS = [
+  'Prends une photo',
+  "Regarde la scène et corrige l'exposition",
+  'Déclenche dès que quelqu’un sourit, 5 photos max',
+];
+
+function describeTool(e: AgentEvent): string {
+  if (e.type === 'tool_error') return `Échec : ${e.message}`;
+  const i = e.input ?? {};
+  switch (e.name) {
+    case 'get_camera_status':
+      return "Lecture de l'état du boîtier";
+    case 'set_setting':
+      return `Réglage ${String(i.name)} → ${String(i.value)}`;
+    case 'take_photo':
+      return typeof i.count === 'number' && i.count > 1 ? `Déclenchement × ${i.count}` : 'Déclenchement';
+    case 'look_live_view':
+      return 'Analyse du live view';
+    case 'review_last_photo':
+      return 'Analyse de la dernière photo';
+    case 'focus':
+      return `Mise au point (${String(i.action)})`;
+    case 'focus_on_point':
+      return 'Mise au point sur le sujet';
+    case 'record_video':
+      return `Vidéo : ${String(i.action)}`;
+    case 'start_auto_mode':
+      return `Mode auto : ${String(i.instruction)}`;
+    case 'stop_auto_mode':
+      return 'Arrêt du mode auto';
+    default:
+      return e.name;
+  }
+}
+
+/** Image du live view, isolée pour ne pas redessiner tout l'écran à chaque image. */
+const LiveImage = memo(function LiveImage({ live }: { live: LiveView | null }) {
+  const [frame, setFrame] = useState<string | null>(null);
+  useEffect(() => {
+    setFrame(null);
+    if (!live) return;
+    return live.subscribe(setFrame);
+  }, [live]);
+  return (
+    <View style={styles.viewfinder}>
+      {frame ? (
+        <Image
+          source={{ uri: `data:image/jpeg;base64,${frame}` }}
+          style={StyleSheet.absoluteFill}
+          resizeMode="contain"
+          fadeDuration={0}
+        />
+      ) : (
+        <Text style={styles.viewfinderText}>{live ? 'En attente du live view…' : 'Appareil non connecté'}</Text>
+      )}
+    </View>
+  );
+});
+
+function Chip({ label, value }: { label: string; value?: string }) {
+  if (!value) return null;
+  return (
+    <View style={styles.chip}>
+      <Text style={styles.chipLabel}>{label}</Text>
+      <Text style={styles.chipValue}>{value}</Text>
+    </View>
+  );
+}
+
+function Main() {
+  useKeepAwake();
+  const insets = useSafeAreaInsets();
+  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef(settings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [conn, setConn] = useState<Conn>('off');
+  const [session, setSession] = useState<Session | null>(null);
+  const sessionRef = useRef<Session | null>(null);
+  const [status, setStatus] = useState<CameraStatus | null>(null);
+  const [auto, setAuto] = useState<AutoState | null>(null);
+  const [log, setLog] = useState<LogLine[]>([]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const nextId = useRef(1);
+  const autoRunning = useRef(false);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const push = useCallback((kind: LogKind, text: string) => {
+    setLog((l) => [...l.slice(-80), { id: nextId.current++, kind, text }]);
+  }, []);
+
+  const refreshStatus = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s) return;
+    try {
+      setStatus(await s.cam.status());
+    } catch {
+      // l'état se rafraîchira à la prochaine action
+    }
+  }, []);
+
+  const disconnect = useCallback(() => {
+    const s = sessionRef.current;
+    if (s) {
+      s.auto.stop();
+      s.live.stop();
+      void s.cam.stopLiveView().catch(() => undefined);
+    }
+    sessionRef.current = null;
+    setSession(null);
+    setStatus(null);
+    setAuto(null);
+    setConn('off');
+  }, []);
+
+  const connect = useCallback(
+    async (cfg: AppSettings) => {
+      if (!cfg.cameraHost.trim()) {
+        setSettingsOpen(true);
+        return;
+      }
+      disconnect();
+      setConn('connecting');
+      try {
+        const cam = new Ccapi(cfg.cameraHost, num(cfg.cameraPort, 8080, 1, 65535));
+        await cam.connect();
+        const live = new LiveView(cam);
+        const onAgentAction = (kind: 'shot' | 'setting' | 'other') => {
+          if (kind === 'setting') void refreshStatus();
+        };
+        const onAutoAction = (kind: 'shot' | 'setting' | 'other', detail: string) => {
+          if (kind === 'setting') void refreshStatus();
+          push('action', detail);
+        };
+        const autopilot = new Autopilot(
+          () => ({ apiKey: settingsRef.current.apiKey.trim(), model: settingsRef.current.autoModel.trim() }),
+          cam,
+          live,
+          () => ({
+            intervalS: num(settingsRef.current.autoIntervalS, 3, 1, 60),
+            maxShots: num(settingsRef.current.autoMaxShots, 10, 1, 100),
+            maxMinutes: num(settingsRef.current.autoMaxMinutes, 10, 1, 120),
+          }),
+          (s) => {
+            if (autoRunning.current && !s.running) push('info', `Mode auto : ${s.note}`);
+            autoRunning.current = s.running;
+            setAuto(s);
+          },
+          onAutoAction,
+        );
+        const agent = new Agent(
+          () => ({ apiKey: settingsRef.current.apiKey.trim(), model: settingsRef.current.commandModel.trim() }),
+          { cam, live, auto: autopilot, onAction: onAgentAction },
+        );
+        const s: Session = { cam, live, auto: autopilot, agent };
+        sessionRef.current = s;
+        setSession(s);
+        setConn('on');
+        push('info', 'Appareil connecté.');
+        try {
+          await live.start();
+        } catch (e) {
+          push('error', `Live view indisponible : ${e instanceof Error ? e.message : String(e)}`);
+        }
+        void refreshStatus();
+      } catch (e) {
+        setConn('off');
+        push('error', e instanceof Error ? e.message : String(e));
+      }
+    },
+    [disconnect, push, refreshStatus],
+  );
+
+  useEffect(() => {
+    void loadSettings().then((s) => {
+      settingsRef.current = s;
+      setSettings(s);
+      if (s.cameraHost.trim()) void connect(s);
+      else setSettingsOpen(true);
+    });
+    // Chargement initial uniquement.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      if (state === 'active') void s.live.start().catch(() => undefined);
+      else if (!s.auto.current.running) s.live.stop();
+    });
+    return () => sub.remove();
+  }, []);
+
+  const onSaveSettings = (s: AppSettings) => {
+    const cameraChanged = s.cameraHost !== settings.cameraHost || s.cameraPort !== settings.cameraPort;
+    settingsRef.current = s;
+    setSettings(s);
+    setSettingsOpen(false);
+    void saveSettings(s).catch(() => push('error', "Les réglages n'ont pas pu être enregistrés."));
+    if (cameraChanged || conn === 'off') void connect(s);
+  };
+
+  const send = async (text: string) => {
+    const message = text.trim();
+    const s = sessionRef.current;
+    if (!message || busy) return;
+    setInput('');
+    push('user', message);
+    if (!s) {
+      push('error', "L'appareil n'est pas connecté.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const reply = await s.agent.send(message, (e) => push(e.type === 'tool_error' ? 'error' : 'action', describeTool(e)));
+      push('ai', reply);
+    } catch (e) {
+      push('error', e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      void refreshStatus();
+    }
+  };
+
+  const shutter = async () => {
+    const s = sessionRef.current;
+    if (!s) return;
+    try {
+      await s.cam.shoot(true);
+      push('action', 'Déclenchement');
+    } catch (e) {
+      push('error', e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const st = status?.settings;
+  return (
+    <KeyboardAvoidingView style={[styles.root, { paddingTop: insets.top }]} behavior="padding">
+      <StatusBar style="light" />
+      <View style={styles.header}>
+        <Pressable style={styles.conn} onPress={() => (conn === 'on' ? disconnect() : void connect(settings))}>
+          <View style={[styles.dot, { backgroundColor: conn === 'on' ? colors.ok : conn === 'connecting' ? '#e2b340' : colors.dim }]} />
+          <Text style={styles.connText}>
+            {conn === 'on' ? (status?.model ?? 'Connecté') : conn === 'connecting' ? 'Connexion…' : 'Se connecter'}
+          </Text>
+        </Pressable>
+        <Pressable onPress={() => setSettingsOpen(true)} hitSlop={12}>
+          <Text style={styles.settingsLink}>Réglages</Text>
+        </Pressable>
+      </View>
+
+      <LiveImage live={session?.live ?? null} />
+
+      <View style={styles.bar}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips}>
+          <Chip label="Mode" value={status?.mode} />
+          <Chip label="Av" value={st?.av?.value} />
+          <Chip label="Tv" value={st?.tv?.value} />
+          <Chip label="ISO" value={st?.iso?.value} />
+          <Chip label="Exp" value={st?.exposure?.value} />
+          <Chip label="Batt" value={status?.battery} />
+        </ScrollView>
+        <Pressable
+          style={({ pressed }) => [styles.shutter, (pressed || conn !== 'on') && styles.shutterPressed]}
+          onPress={shutter}
+          disabled={conn !== 'on'}
+          accessibilityLabel="Déclencher"
+        >
+          <View style={styles.shutterInner} />
+        </Pressable>
+      </View>
+
+      {auto?.running ? (
+        <View style={styles.autoBanner}>
+          <View style={styles.autoTextBox}>
+            <Text style={styles.autoTitle}>
+              Mode auto · {auto.shots}/{auto.maxShots} photos
+            </Text>
+            <Text style={styles.autoNote} numberOfLines={2}>
+              {auto.note}
+            </Text>
+          </View>
+          <Pressable style={styles.stop} onPress={() => session?.auto.stop()}>
+            <Text style={styles.stopText}>Stop</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <ScrollView
+        ref={scroll}
+        style={styles.log}
+        contentContainerStyle={styles.logContent}
+        onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}
+        keyboardShouldPersistTaps="handled"
+      >
+        {log.length === 0
+          ? SUGGESTIONS.map((s) => (
+              <Pressable key={s} style={styles.suggestion} onPress={() => void send(s)}>
+                <Text style={styles.suggestionText}>{s}</Text>
+              </Pressable>
+            ))
+          : log.map((l) => (
+              <Text
+                key={l.id}
+                style={[
+                  styles.line,
+                  l.kind === 'user' && styles.lineUser,
+                  l.kind === 'ai' && styles.lineAi,
+                  l.kind === 'action' && styles.lineAction,
+                  l.kind === 'info' && styles.lineAction,
+                  l.kind === 'error' && styles.lineError,
+                ]}
+              >
+                {l.kind === 'action' ? `· ${l.text}` : l.text}
+              </Text>
+            ))}
+        {busy ? <ActivityIndicator color={colors.dim} style={styles.spinner} /> : null}
+      </ScrollView>
+
+      <View style={[styles.inputRow, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+        <TextInput
+          style={styles.input}
+          value={input}
+          onChangeText={setInput}
+          placeholder="Dis-moi quoi faire…"
+          placeholderTextColor={colors.dim}
+          onSubmitEditing={() => void send(input)}
+          returnKeyType="send"
+          editable={!busy}
+          multiline={false}
+        />
+        <Pressable style={[styles.send, (busy || !input.trim()) && styles.sendOff]} onPress={() => void send(input)} disabled={busy || !input.trim()}>
+          <Text style={styles.sendText}>Envoyer</Text>
+        </Pressable>
+      </View>
+
+      <SettingsModal visible={settingsOpen} settings={settings} onClose={() => setSettingsOpen(false)} onSave={onSaveSettings} />
+    </KeyboardAvoidingView>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <Main />
+    </SafeAreaProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.bg },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10 },
+  conn: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  connText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  settingsLink: { color: colors.dim, fontSize: 15 },
+  viewfinder: { width: '100%', aspectRatio: 3 / 2, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
+  viewfinderText: { color: colors.dim, fontSize: 14 },
+  bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, gap: 10 },
+  chips: { flex: 1 },
+  chip: { backgroundColor: colors.panel, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginRight: 6, alignItems: 'center' },
+  chipLabel: { color: colors.dim, fontSize: 10, fontWeight: '700' },
+  chipValue: { color: colors.text, fontSize: 14, fontWeight: '600' },
+  shutter: { width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },
+  shutterPressed: { opacity: 0.4 },
+  shutterInner: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.accent },
+  autoBanner: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#2b1a17', borderColor: colors.accent, borderWidth: 1, borderRadius: 10, marginHorizontal: 12, marginBottom: 6, padding: 10, gap: 10 },
+  autoTextBox: { flex: 1 },
+  autoTitle: { color: colors.text, fontSize: 13, fontWeight: '700' },
+  autoNote: { color: colors.dim, fontSize: 12, marginTop: 2 },
+  stop: { backgroundColor: colors.accent, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10 },
+  stopText: { color: '#fff', fontWeight: '700' },
+  log: { flex: 1 },
+  logContent: { paddingHorizontal: 12, paddingVertical: 6 },
+  line: { color: colors.text, fontSize: 15, marginBottom: 6, lineHeight: 20 },
+  lineUser: { alignSelf: 'flex-end', backgroundColor: colors.user, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, overflow: 'hidden' },
+  lineAi: { alignSelf: 'flex-start', backgroundColor: colors.panel, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, overflow: 'hidden' },
+  lineAction: { color: colors.dim, fontSize: 13, marginBottom: 3 },
+  lineError: { color: colors.error, fontSize: 13 },
+  suggestion: { borderWidth: 1, borderColor: colors.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 8 },
+  suggestionText: { color: colors.text, fontSize: 14 },
+  spinner: { alignSelf: 'flex-start', marginVertical: 6 },
+  inputRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingTop: 8, gap: 8, borderTopWidth: 1, borderTopColor: colors.border },
+  input: { flex: 1, backgroundColor: colors.panel, color: colors.text, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 10, fontSize: 16 },
+  send: { backgroundColor: colors.accent, borderRadius: 22, paddingHorizontal: 16, paddingVertical: 11 },
+  sendOff: { opacity: 0.4 },
+  sendText: { color: '#fff', fontWeight: '700' },
+});

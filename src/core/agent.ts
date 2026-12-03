@@ -1,0 +1,113 @@
+import { callClaude, type ContentBlock, type LlmConfig, type Message } from './llm';
+import { executeTool, TOOLS, type ToolContext } from './tools';
+
+const SYSTEM = `Tu pilotes un appareil photo Canon EOS M50 Mark II à distance, depuis le téléphone de l'utilisateur, via les outils fournis.
+
+Règles :
+- Agis directement : si l'utilisateur demande une photo ou un réglage, appelle les outils sans demander confirmation.
+- Avant de modifier un réglage, lis l'état avec get_camera_status et choisis une valeur dans la liste des valeurs possibles.
+- La molette de mode (M, Av, Tv, P, auto, vidéo) est physique : tu ne peux pas la tourner. Si un réglage n'est pas modifiable dans le mode actuel, dis quel mode choisir sur le boîtier.
+- Tu ne peux ni zoomer ni allumer ou éteindre l'appareil.
+- Pour juger de la scène, du cadrage ou de l'exposition, regarde le live view (look_live_view). Pour vérifier un résultat, regarde la dernière photo (review_last_photo).
+- Pour faire la mise au point sur un sujet précis : regarde le live view, estime le centre du sujet en fractions de l'image (x de gauche à droite, y de haut en bas, entre 0 et 1), puis appelle focus_on_point. Si la méthode AF couvre une large zone, passe afmethod sur 1point ou spot quand ces valeurs sont proposées.
+- Pour un arrière-plan flou : choisis la plus grande ouverture disponible (le plus petit nombre f), ce qui demande le mode Av ou M. Si l'objectif ouvre peu, dis à l'utilisateur de zoomer, de se rapprocher du sujet et de l'éloigner du fond.
+- Pour une consigne qui dure (attendre un événement, surveiller, corriger en continu), lance start_auto_mode avec une consigne complète.
+- Réponds dans la langue de l'utilisateur, en une ou deux phrases, en indiquant ce qui a été fait et les valeurs appliquées. Si un outil échoue, dis-le clairement.`;
+
+export type AgentEvent =
+  | { type: 'tool'; name: string; input: Record<string, unknown> }
+  | { type: 'tool_error'; name: string; message: string };
+
+const MAX_STEPS = 14;
+const MAX_HISTORY = 40;
+const IMAGES_KEPT = 2;
+
+/** Retire les images des anciens résultats d'outils pour limiter la taille des requêtes. */
+function pruneImages(history: Message[]): void {
+  let kept = 0;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const m = history[i];
+    if (typeof m.content === 'string') continue;
+    for (const block of m.content) {
+      if (block.type !== 'tool_result' || typeof block.content === 'string') continue;
+      block.content = block.content.map((b): ContentBlock => {
+        if (b.type !== 'image') return b;
+        kept++;
+        return kept > IMAGES_KEPT ? { type: 'text', text: '[image retirée du contexte]' } : b;
+      });
+    }
+  }
+}
+
+/** Raccourcit l'historique sans séparer un appel d'outil de son résultat. */
+function trimHistory(history: Message[]): Message[] {
+  if (history.length <= MAX_HISTORY) return history;
+  for (let i = history.length - MAX_HISTORY; i < history.length; i++) {
+    const m = history[i];
+    if (m.role === 'user' && typeof m.content === 'string') return history.slice(i);
+  }
+  return history;
+}
+
+/** Boucle de commande en langage naturel : le modèle appelle les outils jusqu'à avoir fini. */
+export class Agent {
+  private history: Message[] = [];
+  private busy = false;
+
+  constructor(
+    private llm: () => LlmConfig,
+    private ctx: ToolContext,
+  ) {}
+
+  reset(): void {
+    this.history = [];
+  }
+
+  async send(text: string, onEvent?: (e: AgentEvent) => void): Promise<string> {
+    if (this.busy) throw new Error('Une commande est déjà en cours.');
+    this.busy = true;
+    const checkpoint = this.history.length;
+    try {
+      this.history.push({ role: 'user', content: text });
+      for (let step = 0; step < MAX_STEPS; step++) {
+        pruneImages(this.history);
+        const res = await callClaude(this.llm(), { system: SYSTEM, messages: this.history, tools: TOOLS });
+        this.history.push({ role: 'assistant', content: res.content });
+        const calls = res.content.filter(
+          (b): b is Extract<ContentBlock, { type: 'tool_use' }> => b.type === 'tool_use',
+        );
+        if (calls.length === 0) {
+          this.history = trimHistory(this.history);
+          const reply = res.content
+            .filter((b): b is Extract<ContentBlock, { type: 'text' }> => b.type === 'text')
+            .map((b) => b.text)
+            .join('\n')
+            .trim();
+          return reply || 'Fait.';
+        }
+        const results: ContentBlock[] = [];
+        for (const call of calls) {
+          onEvent?.({ type: 'tool', name: call.name, input: call.input });
+          try {
+            const out = await executeTool(call.name, call.input ?? {}, this.ctx);
+            results.push({ type: 'tool_result', tool_use_id: call.id, content: out });
+          } catch (e) {
+            const message = e instanceof Error ? e.message : String(e);
+            onEvent?.({ type: 'tool_error', name: call.name, message });
+            results.push({ type: 'tool_result', tool_use_id: call.id, content: message, is_error: true });
+          }
+        }
+        this.history.push({ role: 'user', content: results });
+      }
+      // Trop d'étapes : on clôt le tour proprement pour garder un historique valide.
+      this.history.push({ role: 'assistant', content: "J'ai atteint la limite d'étapes pour cette commande." });
+      return "J'ai atteint la limite d'étapes pour cette commande. Reformule en plus court.";
+    } catch (e) {
+      // Un tour interrompu laisserait un appel d'outil sans résultat : on revient à l'état précédent.
+      this.history.length = checkpoint;
+      throw e;
+    } finally {
+      this.busy = false;
+    }
+  }
+}

@@ -1,0 +1,273 @@
+// Faux boîtier CCAPI pour tester l'app sans l'appareil.
+// Lancement : node mock/mock-camera.mjs [port]   (puis saisir l'IP du PC dans les réglages de l'app)
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const FRAME = readFileSync(join(here, 'frame.jpg'));
+
+const AV = ['f3.5', 'f4.0', 'f4.5', 'f5.0', 'f5.6', 'f6.3', 'f7.1', 'f8.0', 'f11', 'f16', 'f22'];
+const TV = ['30"', '1"', '0"5', '1/15', '1/30', '1/60', '1/125', '1/250', '1/500', '1/1000', '1/4000'];
+const ISO = ['auto', '100', '200', '400', '800', '1600', '3200', '6400', '12800', '25600'];
+const EXPOSURE = ['-3.0', '-2.0', '-1.0', '-0_2/3', '-0_1/3', '+0.0', '+0_1/3', '+0_2/3', '+1.0', '+2.0', '+3.0'];
+
+const ROUTES = [
+  // Routes annoncées par l'EOS M50 Mark II (CCAPI Reference v1.4.0, section 6.3.11), hors réglages fins.
+  'deviceinformation',
+  'devicestatus/storage',
+  'devicestatus/battery',
+  'devicestatus/lens',
+  'devicestatus/temperature',
+  'contents',
+  'shooting/control/shutterbutton',
+  'shooting/control/shutterbutton/manual',
+  'shooting/control/moviemode',
+  'shooting/control/recbutton',
+  'shooting/control/drivefocus',
+  'shooting/control/af',
+  'shooting/settings',
+  'shooting/settings/shootingmodedial',
+  'shooting/settings/av',
+  'shooting/settings/tv',
+  'shooting/settings/iso',
+  'shooting/settings/exposure',
+  'shooting/settings/wb',
+  'shooting/settings/colortemperature',
+  'shooting/settings/afoperation',
+  'shooting/settings/afmethod',
+  'shooting/settings/stillimagequality',
+  'shooting/settings/metering',
+  'shooting/settings/drive',
+  'shooting/settings/aeb',
+  'shooting/settings/picturestyle',
+  'shooting/liveview',
+  'shooting/liveview/flip',
+  'shooting/liveview/flipdetail',
+  'shooting/liveview/afframeposition',
+  'event/polling',
+  'event/monitoring',
+];
+
+const SENSOR = { width: 6000, height: 4000 };
+
+/**
+ * @param {{ mode?: 'm' | 'av', busyShots?: number, outOfFocus?: boolean }} [options]
+ *   mode "av" rend la vitesse non modifiable ; busyShots fait répondre 503 "Device busy" aux N premiers
+ *   déclenchements ; outOfFocus fait échouer tout déclenchement avec "Out of focus".
+ */
+export function createMockCamera(options = {}) {
+  const mode = options.mode ?? 'm';
+  const state = {
+    settings: {
+      shootingmodedial: { value: mode, ability: [] },
+      av: { value: 'f5.6', ability: AV },
+      tv: { value: '1/125', ability: mode === 'av' ? [] : TV },
+      iso: { value: 'auto', ability: ISO },
+      exposure: { value: '+0.0', ability: mode === 'm' ? [] : EXPOSURE },
+      wb: { value: 'auto', ability: ['auto', 'daylight', 'shade', 'cloudy', 'tungsten', 'colortemp'] },
+      wbshift: { value: { ba: 0, mg: 0 }, ability: { ba: { min: -9, max: 9 } } },
+      afoperation: { value: 'oneshot', ability: ['oneshot', 'servo'], readOnly: true },
+      afmethod: { value: 'face+tracking', ability: ['face+tracking', 'spot', '1point', 'zone'] },
+      drive: { value: 'single', ability: ['single', 'cont_high', 'self_10sec'] },
+    },
+    liveView: false,
+    recording: false,
+    movieMode: false,
+    outOfFocus: options.outOfFocus ?? false,
+    afPoint: { x: SENSOR.width / 2, y: SENSOR.height / 2 },
+    afDone: false,
+    shots: 0,
+    busyShots: options.busyShots ?? 0,
+    files: ['IMG_0001.JPG'],
+    added: [],
+    focus: [],
+    requests: [],
+  };
+
+  const server = createServer((req, res) => {
+    // En-têtes CORS : inutiles pour l'app mobile, pratiques pour tester depuis un navigateur.
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://camera');
+      const body = chunks.length > 0 ? JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') : {};
+      const base = `http://${req.headers.host}`;
+      state.requests.push(`${req.method} ${url.pathname}${url.search}`);
+
+      const json = (code, data) => {
+        res.writeHead(code, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(data));
+      };
+      const jpeg = () => {
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': FRAME.length });
+        res.end(FRAME);
+      };
+
+      if (url.pathname === '/ccapi' || url.pathname === '/ccapi/') {
+        return json(200, {
+          ver100: ROUTES.map((r) => ({ url: `${base}/ccapi/ver100/${r}`, get: true, post: true, put: true, delete: false })),
+        });
+      }
+      const prefix = '/ccapi/ver100/';
+      if (!url.pathname.startsWith(prefix)) return json(404, { message: 'Not Found' });
+      const route = url.pathname.slice(prefix.length);
+
+      if (route === 'deviceinformation') {
+        return json(200, { productname: 'Canon EOS M50m2', firmwareversion: '1.0.4', manufacturer: 'Canon.Inc' });
+      }
+      if (route === 'devicestatus/battery') return json(200, { name: 'LP-E12', kind: 'battery', level: 'high', quality: 'good' });
+      if (route === 'devicestatus/lens') return json(200, { name: 'EF-M15-45mm f/3.5-6.3 IS STM' });
+
+      if (route === 'shooting/settings') return json(200, state.settings);
+      if (route.startsWith('shooting/settings/')) {
+        const name = route.slice('shooting/settings/'.length);
+        const setting = state.settings[name];
+        if (!setting) return json(404, { message: 'Not Found' });
+        if (req.method === 'GET') return json(200, setting);
+        if (req.method === 'PUT') {
+          if (setting.readOnly) return json(405, { message: 'Method Not Allowed' });
+          if (!Array.isArray(setting.ability) || !setting.ability.includes(body.value)) {
+            return json(400, { message: 'Invalid parameter' });
+          }
+          setting.value = body.value;
+          return json(200, { value: setting.value });
+        }
+      }
+
+      if (route === 'shooting/control/shutterbutton' && req.method === 'POST') {
+        if (state.busyShots > 0) {
+          state.busyShots--;
+          return json(503, { message: 'Device busy' });
+        }
+        if (state.outOfFocus) {
+          state.shutterAttempts = (state.shutterAttempts ?? 0) + 1;
+          return json(503, { message: 'Out of focus' });
+        }
+        state.shots++;
+        const name = `IMG_${String(state.files.length + 1).padStart(4, '0')}.JPG`;
+        state.files.push(name);
+        state.added.push(`${base}/ccapi/ver100/contents/sd/100CANON/${name}`);
+        return json(200, {});
+      }
+      if (route === 'shooting/control/af' && req.method === 'POST') {
+        state.afDone = true;
+        return json(200, {});
+      }
+      if (route === 'shooting/control/moviemode') {
+        if (req.method === 'GET') return json(200, { status: state.movieMode ? 'on' : 'off' });
+        state.movieMode = body.action === 'on';
+        return json(200, {});
+      }
+      if (route === 'shooting/control/drivefocus' && req.method === 'POST') {
+        state.focus.push(body.value);
+        return json(200, {});
+      }
+      if (route === 'shooting/control/recbutton' && req.method === 'POST') {
+        if (body.action === 'start' && !state.movieMode) return json(503, { message: 'Mode not supported' });
+        state.recording = body.action === 'start';
+        return json(200, {});
+      }
+
+      if (route === 'shooting/liveview' && req.method === 'POST') {
+        state.liveView = body.liveviewsize !== 'off';
+        return json(200, {});
+      }
+      if (route === 'shooting/liveview/flip') {
+        if (!state.liveView) return json(503, { message: 'Live view not started' });
+        return jpeg();
+      }
+      if (route === 'shooting/liveview/afframeposition' && req.method === 'PUT') {
+        if (!Number.isInteger(body.positionx) || !Number.isInteger(body.positiony)) {
+          return json(400, { message: 'Invalid parameter' });
+        }
+        state.afPoint = { x: body.positionx, y: body.positiony };
+        state.afDone = false;
+        return json(200, {});
+      }
+      if (route === 'shooting/liveview/flipdetail') {
+        if (!state.liveView) return json(503, { message: 'Live view not started' });
+        const size = 600;
+        const info = Buffer.from(
+          JSON.stringify({
+            liveviewdata: {
+              afframe: [
+                {
+                  status: state.afDone ? 1 : 0,
+                  select: 1,
+                  x: Math.round(state.afPoint.x - size / 2),
+                  y: Math.round(state.afPoint.y - size / 2),
+                  width: size,
+                  height: size,
+                },
+              ],
+              image: {
+                positionx: 0,
+                positiony: 0,
+                positionwidth: SENSOR.width,
+                positionheight: SENSOR.height,
+                sizex: SENSOR.width,
+                sizey: SENSOR.height,
+              },
+            },
+          }),
+        );
+        // Format Canon : 0xFF 0x00, type (0x01 = informations), taille sur 4 octets, données, 0xFF 0xFF.
+        const head = Buffer.alloc(7);
+        head[0] = 0xff;
+        head[1] = 0x00;
+        head[2] = 0x01;
+        head.writeUInt32BE(info.length, 3);
+        const payload = Buffer.concat([head, info, Buffer.from([0xff, 0xff])]);
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': payload.length });
+        res.end(payload);
+        return;
+      }
+
+      if (route === 'event/polling') {
+        const added = state.added;
+        state.added = [];
+        return json(200, added.length > 0 ? { addedcontents: added } : {});
+      }
+
+      if (route === 'contents') return json(200, { url: [`${base}/ccapi/ver100/contents/sd`] });
+      if (route === 'contents/sd') return json(200, { url: [`${base}/ccapi/ver100/contents/sd/100CANON`] });
+      if (route === 'contents/sd/100CANON') {
+        if (url.searchParams.get('kind') === 'number') return json(200, { contentsnumber: state.files.length, pagenumber: 1 });
+        return json(200, { url: state.files.map((f) => `${base}/ccapi/ver100/contents/sd/100CANON/${f}`) });
+      }
+      if (route.startsWith('contents/sd/100CANON/')) {
+        const file = route.slice('contents/sd/100CANON/'.length);
+        if (!state.files.includes(file)) return json(404, { message: 'Not Found' });
+        return jpeg();
+      }
+      return json(404, { message: 'Not Found' });
+    });
+  });
+
+  return {
+    state,
+    /** @returns {Promise<number>} le port d'écoute */
+    listen: (port = 0, host = '0.0.0.0') =>
+      new Promise((resolve) => server.listen(port, host, () => resolve(server.address().port))),
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const port = Number(process.argv[2] ?? 8080);
+  const cam = createMockCamera({ mode: 'm' });
+  cam.listen(port).then((p) => {
+    console.log(`Faux boîtier CCAPI en écoute sur le port ${p}.`);
+    console.log("Dans l'app : IP = adresse de ce PC sur le Wi-Fi, port = " + p + '.');
+  });
+}

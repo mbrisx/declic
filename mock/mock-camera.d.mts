@@ -11,6 +11,8 @@ export interface MockCamera {
     movieMode: boolean;
     afPoint: { x: number; y: number };
     afDone: boolean;
+    afActive: boolean;
+    afStops: number;
     shutterAttempts?: number;
     shots: number;
     busyShots: number;

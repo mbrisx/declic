@@ -168,8 +168,8 @@ export async function executeTool(
     }
     case 'focus': {
       if (input.action === 'auto') {
-        await ctx.cam.autofocus();
-        return 'Autofocus lancé.';
+        const result = await ctx.cam.autofocus();
+        return result === 'ok' ? 'Mise au point faite.' : result === 'failed' ? 'Mise au point échouée.' : 'Autofocus lancé, résultat inconnu.';
       }
       const dir = input.action === 'near' ? 'near' : 'far';
       const step = Math.round(clamp(input.step, 1, 3, 2)) as 1 | 2 | 3;
@@ -180,19 +180,15 @@ export async function executeTool(
       const x = clamp(input.x, 0, 1, 0.5);
       const y = clamp(input.y, 0, 1, 0.5);
       const pos = await ctx.cam.setAfPoint(x, y);
-      await ctx.cam.autofocus();
-      await sleep(1200);
-      let verdict = 'résultat de la mise au point non communiqué par le boîtier';
-      try {
-        const info = await ctx.cam.liveViewInfo();
-        const frame = info.frames.find((f) => f.selected) ?? info.frames[0];
-        if (frame?.focus === 'ok') verdict = 'mise au point confirmée par le boîtier';
-        else if (frame?.focus === 'failed') verdict = 'mise au point échouée';
-      } catch {
-        // le verdict reste inconnu
-      }
+      const result = await ctx.cam.autofocus();
+      const verdict =
+        result === 'ok'
+          ? 'mise au point confirmée par le boîtier'
+          : result === 'failed'
+            ? 'mise au point échouée (sujet peu contrasté ou trop sombre ?)'
+            : 'résultat de la mise au point non communiqué par le boîtier';
       ctx.onAction?.('other', `collimateur AF en ${pos.x}, ${pos.y}`);
-      return `Collimateur AF placé à ${Math.round(x * 100)} % en largeur et ${Math.round(y * 100)} % en hauteur ; ${verdict}. Vérifie sur le live view si besoin.`;
+      return `Collimateur AF placé à ${Math.round(x * 100)} % en largeur et ${Math.round(y * 100)} % en hauteur ; ${verdict}. Pour déclencher sans refaire la mise au point, utilise take_photo avec af=false.`;
     }
     case 'record_video': {
       const action = input.action === 'stop' ? 'stop' : 'start';

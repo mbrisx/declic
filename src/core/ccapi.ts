@@ -17,6 +17,12 @@ export interface SettingInfo {
   options: string[];
 }
 
+export interface SettingEntry extends SettingInfo {
+  name: string;
+}
+
+export type FocusResult = 'ok' | 'failed' | 'unknown';
+
 export interface CameraStatus {
   model?: string;
   firmware?: string;
@@ -314,6 +320,17 @@ export class Ccapi {
     return status;
   }
 
+  /** Tous les réglages simples du boîtier (valeur texte et liste de valeurs), dans l'ordre renvoyé. */
+  async allSettings(): Promise<SettingEntry[]> {
+    const all = await this.request<Record<string, unknown>>('GET', this.path('shooting/settings'));
+    const out: SettingEntry[] = [];
+    for (const [name, raw] of Object.entries(all)) {
+      const info = toSettingInfo(raw);
+      if (info) out.push({ name, ...info });
+    }
+    return out;
+  }
+
   /** Change un réglage après l'avoir validé contre les valeurs que le boîtier accepte. */
   async setSetting(name: string, value: string): Promise<string> {
     const key = name.trim().toLowerCase();
@@ -329,16 +346,63 @@ export class Ccapi {
     if (exact === null) {
       throw new CcapiError(`Valeur "${value}" refusée pour ${key}. Valeurs possibles : ${current.options.join(', ')}`);
     }
-    await this.request('PUT', path, { body: { value: exact } });
+    try {
+      await this.request('PUT', path, { body: { value: exact }, retries: 1 });
+    } catch (e) {
+      // Un autofocus resté actif bloque les réglages ("During shooting or recording") : on le relâche et on réessaie.
+      if (!(e instanceof CcapiError) || e.status !== 503 || !/during shooting/i.test(e.message)) throw e;
+      await this.releaseControls();
+      await this.request('PUT', path, { body: { value: exact } });
+    }
     return exact;
+  }
+
+  /** Arrête un autofocus en cours et relâche le déclencheur, en ignorant les refus. */
+  async releaseControls(): Promise<void> {
+    const quiet = { retries: 0 };
+    await this.request('POST', this.path('shooting/control/af'), { body: { action: 'stop' }, ...quiet }).catch(() => undefined);
+    if (this.supports('shooting/control/shutterbutton/manual')) {
+      await this.request('POST', this.path('shooting/control/shutterbutton/manual'), {
+        body: { action: 'release', af: false },
+        ...quiet,
+      }).catch(() => undefined);
+    }
+    await sleep(300);
   }
 
   async shoot(af = true): Promise<void> {
     await this.request('POST', this.path('shooting/control/shutterbutton'), { body: { af }, timeoutMs: 20000 });
   }
 
-  async autofocus(): Promise<void> {
+  /**
+   * Autofocus : démarre, attend le verdict du boîtier (via les informations du live view), puis arrête.
+   * Sans l'arrêt, le boîtier reste en mise au point et refuse tout changement de réglage.
+   */
+  async autofocus(timeoutMs = 3000): Promise<FocusResult> {
     await this.request('POST', this.path('shooting/control/af'), { body: { action: 'start' } });
+    let result: FocusResult = 'unknown';
+    try {
+      const end = Date.now() + timeoutMs;
+      await sleep(400);
+      while (Date.now() < end) {
+        try {
+          const info = await this.liveViewInfo();
+          const frame = info.frames.find((f) => f.selected) ?? info.frames[0];
+          if (frame && frame.focus !== 'unknown') {
+            result = frame.focus;
+            break;
+          }
+        } catch {
+          // live view indisponible : on attend la fin du délai
+        }
+        await sleep(300);
+      }
+    } finally {
+      await this.request('POST', this.path('shooting/control/af'), { body: { action: 'stop' }, retries: 1 }).catch(
+        () => undefined,
+      );
+    }
+    return result;
   }
 
   /** Mise au point manuelle : direction "near" ou "far", pas de 1 (fin) à 3 (large). */
@@ -375,6 +439,7 @@ export class Ccapi {
     if (!this.supports('shooting/liveview/afframeposition')) {
       throw new CcapiError("Ce boîtier n'annonce pas le placement du collimateur AF.");
     }
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) throw new CcapiError('Point de mise au point invalide.');
     const info = await this.liveViewInfo();
     const cx = Math.min(1, Math.max(0, nx));
     const cy = Math.min(1, Math.max(0, ny));

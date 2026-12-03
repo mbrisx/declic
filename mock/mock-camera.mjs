@@ -78,6 +78,9 @@ export function createMockCamera(options = {}) {
     outOfFocus: options.outOfFocus ?? false,
     afPoint: { x: SENSOR.width / 2, y: SENSOR.height / 2 },
     afDone: false,
+    // Comme le vrai boîtier : un autofocus démarré et jamais arrêté bloque les réglages.
+    afActive: false,
+    afStops: 0,
     shots: 0,
     busyShots: options.busyShots ?? 0,
     files: ['IMG_0001.JPG'],
@@ -135,6 +138,7 @@ export function createMockCamera(options = {}) {
         if (!setting) return json(404, { message: 'Not Found' });
         if (req.method === 'GET') return json(200, setting);
         if (req.method === 'PUT') {
+          if (state.afActive) return json(503, { message: 'During shooting or recording' });
           if (setting.readOnly) return json(405, { message: 'Method Not Allowed' });
           if (!Array.isArray(setting.ability) || !setting.ability.includes(body.value)) {
             return json(400, { message: 'Invalid parameter' });
@@ -160,7 +164,18 @@ export function createMockCamera(options = {}) {
         return json(200, {});
       }
       if (route === 'shooting/control/af' && req.method === 'POST') {
+        if (body.action === 'stop') {
+          state.afActive = false;
+          state.afStops++;
+          return json(200, {});
+        }
+        if (state.afActive) return json(503, { message: 'Already started' });
+        state.afActive = true;
         state.afDone = true;
+        return json(200, {});
+      }
+      if (route === 'shooting/control/shutterbutton/manual' && req.method === 'POST') {
+        if (body.action === 'release') state.afActive = false;
         return json(200, {});
       }
       if (route === 'shooting/control/moviemode') {

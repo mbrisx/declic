@@ -20,6 +20,7 @@ import { Autopilot, type AutoState } from './src/core/autopilot';
 import { Ccapi, type CameraStatus } from './src/core/ccapi';
 import { LiveView } from './src/core/liveview';
 import { DEFAULT_SETTINGS, loadSettings, num, saveSettings, type AppSettings } from './src/settings';
+import { CameraPanel } from './src/ui/CameraPanel';
 import { SettingsModal } from './src/ui/SettingsModal';
 import { colors } from './src/ui/theme';
 
@@ -73,16 +74,48 @@ function describeTool(e: AgentEvent): string {
   }
 }
 
-/** Image du live view, isolée pour ne pas redessiner tout l'écran à chaque image. */
-const LiveImage = memo(function LiveImage({ live }: { live: LiveView | null }) {
+type FocusMark = { x: number; y: number; state: 'pending' | 'ok' | 'failed' | 'unknown' } | null;
+
+/** Image du live view, isolée pour ne pas redessiner tout l'écran à chaque image. Un appui fait la mise au point. */
+const LiveImage = memo(function LiveImage({
+  live,
+  mark,
+  onTap,
+}: {
+  live: LiveView | null;
+  mark: FocusMark;
+  onTap: (nx: number, ny: number) => void;
+}) {
   const [frame, setFrame] = useState<string | null>(null);
+  const [size, setSize] = useState({ w: 1, h: 1 });
+  const box = useRef<ComponentRef<typeof View>>(null);
+  const origin = useRef({ x: 0, y: 0 });
   useEffect(() => {
     setFrame(null);
     if (!live) return;
     return live.subscribe(setFrame);
   }, [live]);
+  const markColor =
+    mark?.state === 'ok' ? colors.ok : mark?.state === 'failed' ? colors.error : mark?.state === 'pending' ? '#ffffff' : '#e2b340';
   return (
-    <View style={styles.viewfinder}>
+    <Pressable
+      ref={box}
+      style={styles.viewfinder}
+      onLayout={(e) => {
+        setSize({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height });
+        box.current?.measureInWindow((x: number, y: number) => {
+          origin.current = { x, y };
+        });
+      }}
+      onPress={(e) => {
+        if (!live) return;
+        const { locationX, locationY, pageX, pageY } = e.nativeEvent;
+        // locationX manque sur certaines plateformes : on retombe sur la position dans la fenêtre.
+        const x = Number.isFinite(locationX) ? locationX : pageX - origin.current.x;
+        const y = Number.isFinite(locationY) ? locationY : pageY - origin.current.y;
+        if (Number.isFinite(x) && Number.isFinite(y)) onTap(x / size.w, y / size.h);
+      }}
+    >
       {frame ? (
         <Image
           source={{ uri: `data:image/jpeg;base64,${frame}` }}
@@ -93,17 +126,23 @@ const LiveImage = memo(function LiveImage({ live }: { live: LiveView | null }) {
       ) : (
         <Text style={styles.viewfinderText}>{live ? 'En attente du live view…' : 'Appareil non connecté'}</Text>
       )}
-    </View>
+      {mark ? (
+        <View
+          pointerEvents="none"
+          style={[styles.focusMark, { left: mark.x * size.w - 28, top: mark.y * size.h - 28, borderColor: markColor }]}
+        />
+      ) : null}
+    </Pressable>
   );
 });
 
-function Chip({ label, value }: { label: string; value?: string }) {
+function Chip({ label, value, onPress }: { label: string; value?: string; onPress?: () => void }) {
   if (!value) return null;
   return (
-    <View style={styles.chip}>
+    <Pressable style={styles.chip} onPress={onPress}>
       <Text style={styles.chipLabel}>{label}</Text>
       <Text style={styles.chipValue}>{value}</Text>
-    </View>
+    </Pressable>
   );
 }
 
@@ -113,6 +152,9 @@ function Main() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const settingsRef = useRef(settings);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [focusMark, setFocusMark] = useState<FocusMark>(null);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [conn, setConn] = useState<Conn>('off');
   const [session, setSession] = useState<Session | null>(null);
   const sessionRef = useRef<Session | null>(null);
@@ -263,6 +305,27 @@ function Main() {
     }
   };
 
+  const tapToFocus = useCallback(
+    async (nx: number, ny: number) => {
+      const s = sessionRef.current;
+      if (!s) return;
+      if (focusTimer.current) clearTimeout(focusTimer.current);
+      setFocusMark({ x: nx, y: ny, state: 'pending' });
+      try {
+        await s.cam.setAfPoint(nx, ny);
+        const result = await s.cam.autofocus();
+        setFocusMark({ x: nx, y: ny, state: result });
+        if (result === 'failed') push('error', 'Mise au point échouée à cet endroit.');
+      } catch (e) {
+        setFocusMark(null);
+        push('error', e instanceof Error ? e.message : String(e));
+        return;
+      }
+      focusTimer.current = setTimeout(() => setFocusMark(null), 2500);
+    },
+    [push],
+  );
+
   const shutter = async () => {
     const s = sessionRef.current;
     if (!s) return;
@@ -290,16 +353,22 @@ function Main() {
         </Pressable>
       </View>
 
-      <LiveImage live={session?.live ?? null} />
+      <LiveImage live={session?.live ?? null} mark={focusMark} onTap={(x, y) => void tapToFocus(x, y)} />
 
       <View style={styles.bar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips}>
-          <Chip label="Mode" value={status?.mode} />
-          <Chip label="Av" value={st?.av?.value} />
-          <Chip label="Tv" value={st?.tv?.value} />
-          <Chip label="ISO" value={st?.iso?.value} />
-          <Chip label="Exp" value={st?.exposure?.value} />
-          <Chip label="Batt" value={status?.battery} />
+          <Chip label="Mode" value={status?.mode} onPress={() => setPanelOpen(true)} />
+          <Chip label="Av" value={st?.av?.value} onPress={() => setPanelOpen(true)} />
+          <Chip label="Tv" value={st?.tv?.value} onPress={() => setPanelOpen(true)} />
+          <Chip label="ISO" value={st?.iso?.value} onPress={() => setPanelOpen(true)} />
+          <Chip label="Exp" value={st?.exposure?.value} onPress={() => setPanelOpen(true)} />
+          <Chip label="Batt" value={status?.battery} onPress={() => setPanelOpen(true)} />
+          {conn === 'on' ? (
+            <Pressable style={[styles.chip, styles.chipMore]} onPress={() => setPanelOpen(true)} accessibilityLabel="Tous les réglages">
+              <Text style={styles.chipLabel}>Tout</Text>
+              <Text style={styles.chipValue}>⋯</Text>
+            </Pressable>
+          ) : null}
         </ScrollView>
         <Pressable
           style={({ pressed }) => [styles.shutter, (pressed || conn !== 'on') && styles.shutterPressed]}
@@ -375,6 +444,15 @@ function Main() {
         </Pressable>
       </View>
 
+      <CameraPanel
+        visible={panelOpen}
+        cam={session?.cam ?? null}
+        onClose={() => setPanelOpen(false)}
+        onChanged={(detail) => {
+          push('action', detail);
+          void refreshStatus();
+        }}
+      />
       <SettingsModal visible={settingsOpen} settings={settings} onClose={() => setSettingsOpen(false)} onSave={onSaveSettings} />
     </KeyboardAvoidingView>
   );
@@ -397,9 +475,11 @@ const styles = StyleSheet.create({
   settingsLink: { color: colors.dim, fontSize: 15 },
   viewfinder: { width: '100%', aspectRatio: 3 / 2, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
   viewfinderText: { color: colors.dim, fontSize: 14 },
+  focusMark: { position: 'absolute', width: 56, height: 56, borderWidth: 2, borderRadius: 6 },
   bar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, gap: 10 },
   chips: { flex: 1 },
   chip: { backgroundColor: colors.panel, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, marginRight: 6, alignItems: 'center' },
+  chipMore: { borderWidth: 1, borderColor: colors.border },
   chipLabel: { color: colors.dim, fontSize: 10, fontWeight: '700' },
   chipValue: { color: colors.text, fontSize: 14, fontWeight: '600' },
   shutter: { width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },

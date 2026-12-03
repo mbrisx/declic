@@ -262,10 +262,36 @@ const tests: [string, () => Promise<void>][] = [
         assert.deepEqual(mock.state.afPoint, { x: 4800, y: 1600 });
         assert.equal(mock.state.afDone, true);
         assert.match(String(out), /80 % en largeur et 40 % en hauteur ; mise au point confirmée/);
+        assert.equal(mock.state.afActive, false, "l'autofocus est arrêté après usage");
+        // Les réglages restent modifiables après une mise au point (bug vu sur le vrai boîtier).
+        assert.equal(await cam.setSetting('iso', '400'), '400');
 
         const info = await cam.liveViewInfo();
         assert.equal(info.frames[0].focus, 'ok');
         assert.equal(info.frames[0].x, 4500);
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'ccapi : un autofocus resté actif est relâché avant de changer un réglage',
+    async () => {
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        mock.state.afActive = true; // état laissé par une ancienne version de l'app
+        assert.equal(await cam.setSetting('iso', '800'), '800');
+        assert.equal(mock.state.afActive, false);
+        assert.equal(mock.state.settings.iso.value, '800');
+
+        const all = await cam.allSettings();
+        const names = all.map((e) => e.name);
+        assert.ok(names.includes('afmethod') && names.includes('wb') && names.includes('shootingmodedial'));
+        assert.ok(!names.includes('wbshift'), 'réglages composés exclus');
+        assert.deepEqual(all.find((e) => e.name === 'shootingmodedial')?.options, []);
       } finally {
         await mock.close();
       }

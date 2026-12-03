@@ -4,7 +4,7 @@ App Android (Expo / React Native) pour piloter un Canon EOS M50 Mark II depuis l
 
 - Commandes en langage naturel : "passe à f/4 et ISO 400, puis prends 3 photos". Le micro du clavier Android sert de dictée vocale.
 - Mode auto par vision : l'IA regarde le live view à intervalle régulier et applique une consigne ("déclenche dès que quelqu'un sourit", "garde une exposition correcte").
-- Live view, déclencheur manuel et réglages courants affichés à l'écran.
+- Live view, déclencheur manuel, mise au point en touchant le live view, et panneau de réglages manuel (tous les réglages exposés par le boîtier, autofocus, mise au point fine, vidéo) en touchant la barre des réglages.
 
 Le téléphone parle directement au boîtier (Camera Control API de Canon, HTTP) et à l'API Anthropic. Aucun serveur intermédiaire.
 
@@ -47,7 +47,7 @@ npm run mock        # faux boîtier CCAPI sur le port 8080
 Saisir l'IP du PC dans les réglages de l'app. Le faux boîtier répond aux réglages, au déclenchement, au live view (image fixe) et à la lecture de la dernière photo.
 
 ```bash
-npm test            # 12 tests du coeur contre le faux boîtier et une fausse API d'IA
+npm test            # 13 tests du coeur contre le faux boîtier et une fausse API d'IA
 npm run typecheck
 ```
 

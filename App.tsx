@@ -17,10 +17,14 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 
 import { Agent, type AgentEvent } from './src/core/agent';
 import { Autopilot, type AutoState } from './src/core/autopilot';
-import { Ccapi, type CameraStatus } from './src/core/ccapi';
+import { Ccapi, type CameraStatus, type CardStatus } from './src/core/ccapi';
 import { LiveView } from './src/core/liveview';
+import { Timelapse, type TimelapseState } from './src/core/timelapse';
+import { saveToPhone } from './src/phone/save';
 import { DEFAULT_SETTINGS, loadSettings, num, saveSettings, type AppSettings } from './src/settings';
 import { CameraPanel } from './src/ui/CameraPanel';
+import { Gallery } from './src/ui/Gallery';
+import { Overlays } from './src/ui/Overlays';
 import { SettingsModal } from './src/ui/SettingsModal';
 import { colors } from './src/ui/theme';
 
@@ -37,7 +41,11 @@ interface Session {
   live: LiveView;
   auto: Autopilot;
   agent: Agent;
+  timelapse: Timelapse;
+  stopEvents: () => void;
 }
+
+const EVENT_POLL_MS = 2000;
 
 const BATTERY: Record<string, string> = { full: 'pleine', high: 'haute', half: 'à moitié', quarter: 'faible', low: 'très faible' };
 
@@ -75,6 +83,30 @@ function describeTool(e: AgentEvent): string {
       return `Mode auto : ${String(i.instruction)}`;
     case 'stop_auto_mode':
       return 'Arrêt du mode auto';
+    case 'list_photos':
+      return 'Lecture de la carte';
+    case 'view_photo':
+      return `Analyse de ${String(i.name ?? 'la photo')}`;
+    case 'send_to_phone':
+      return `Copie vers le téléphone (${Array.isArray(i.names) ? i.names.length : 1})`;
+    case 'rate_photo':
+      return `Note ${String(i.rating)} → ${String(i.name ?? 'photo')}`;
+    case 'get_histogram':
+      return "Lecture de l'histogramme";
+    case 'get_level':
+      return 'Lecture du niveau';
+    case 'shutter_half_press':
+      return 'Déclencheur à mi-course';
+    case 'shutter_release':
+      return 'Déclencheur relâché';
+    case 'long_exposure':
+      return `Pose longue ${String(i.seconds)} s`;
+    case 'start_timelapse':
+      return `Time-lapse toutes les ${String(i.interval_s)} s`;
+    case 'stop_timelapse':
+      return 'Arrêt du time-lapse';
+    case 'camera_function':
+      return `Fonction boîtier : ${String(i.action)}`;
     default:
       return e.name;
   }
@@ -201,6 +233,13 @@ function Main() {
   const settingsRef = useRef(settings);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [galleryKey, setGalleryKey] = useState(0);
+  const [card, setCard] = useState<CardStatus | null>(null);
+  const [tl, setTl] = useState<TimelapseState | null>(null);
+  const tlRunning = useRef(false);
+  const transferChain = useRef<Promise<unknown>>(Promise.resolve());
+  const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [focusMark, setFocusMark] = useState<FocusMark>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [conn, setConn] = useState<Conn>('off');
@@ -224,22 +263,50 @@ function Main() {
     if (!s) return;
     try {
       setStatus(await s.cam.status());
+      setCard(await s.cam.cardStatus());
     } catch {
       // l'état se rafraîchira à la prochaine action
     }
   }, []);
 
+  /** Rafraîchissement groupé quand plusieurs événements arrivent à la suite. */
+  const refreshSoon = useCallback(() => {
+    if (statusTimer.current) clearTimeout(statusTimer.current);
+    statusTimer.current = setTimeout(() => void refreshStatus(), 600);
+  }, [refreshStatus]);
+
+  /** Copie dans l'album Déclic, une à la fois pour ne pas encombrer le boîtier. */
+  const queueTransfer = useCallback(
+    (cam: Ccapi, path: string, size: 'display' | 'main') => {
+      const job = transferChain.current.then(async () => {
+        try {
+          const name = await saveToPhone(cam, path, size);
+          push('action', `${name} copié sur le téléphone`);
+        } catch (e) {
+          push('error', `Transfert de ${path.split('/').pop()} : ${e instanceof Error ? e.message : String(e)}`);
+        }
+      });
+      transferChain.current = job;
+      return job;
+    },
+    [push],
+  );
+
   const disconnect = useCallback(() => {
     const s = sessionRef.current;
     if (s) {
       s.auto.stop();
-      s.live.stop();
+      s.timelapse.stop();
+      s.stopEvents();
+      s.live.dispose();
       void s.cam.stopLiveView().catch(() => undefined);
     }
     sessionRef.current = null;
     setSession(null);
     setStatus(null);
     setAuto(null);
+    setTl(null);
+    setCard(null);
     setConn('off');
   }, []);
 
@@ -255,6 +322,10 @@ function Main() {
         const cam = new Ccapi(cfg.cameraHost, num(cfg.cameraPort, 8080, 1, 65535));
         await cam.connect();
         const live = new LiveView(cam);
+        live.setSmooth(cfg.smoothLiveView === '1');
+        live.onStatus((st) => {
+          if (st.notice) push('info', st.notice);
+        });
         const onAgentAction = (kind: 'shot' | 'setting' | 'other') => {
           if (kind === 'setting') void refreshStatus();
         };
@@ -278,17 +349,63 @@ function Main() {
           },
           onAutoAction,
         );
+        const timelapse = new Timelapse(cam, (st) => {
+          if (tlRunning.current && !st.running) push('info', `Time-lapse : ${st.note}`);
+          tlRunning.current = st.running;
+          setTl(st);
+        });
         const agent = new Agent(
           () => ({ apiKey: settingsRef.current.apiKey.trim(), model: settingsRef.current.commandModel.trim() }),
-          { cam, live, auto: autopilot, onAction: onAgentAction },
+          {
+            cam,
+            live,
+            auto: autopilot,
+            timelapse,
+            onAction: onAgentAction,
+            saveToPhone: (path, size) => saveToPhone(cam, path, size),
+          },
         );
-        const s: Session = { cam, live, auto: autopilot, agent };
+
+        // Événements du boîtier : nouvelles photos (galerie, transfert automatique), réglages changés sur l'appareil.
+        cam.onEvent((ev) => {
+          if (ev.added.length > 0) {
+            setGalleryKey((k) => k + 1);
+            const mode = settingsRef.current.autoTransfer;
+            if (mode !== 'off') {
+              for (const path of ev.added) {
+                const isJpeg = /\.jpe?g$/i.test(path);
+                const isRaw = /\.cr[23]$/i.test(path);
+                if (isJpeg || (isRaw && mode === 'main')) void queueTransfer(cam, path, mode);
+              }
+            }
+          }
+          if (ev.changed.length > 0 || ev.added.length > 0) refreshSoon();
+        });
+        let polling = true;
+        const pollLoop = async () => {
+          while (polling) {
+            await new Promise((r) => setTimeout(r, EVENT_POLL_MS));
+            if (!polling || AppState.currentState !== 'active') continue;
+            try {
+              await cam.pollEvents();
+            } catch {
+              // boîtier momentanément indisponible : on réessaie au prochain tour
+            }
+          }
+        };
+        void pollLoop();
+        const stopEvents = () => {
+          polling = false;
+        };
+
+        const s: Session = { cam, live, auto: autopilot, agent, timelapse, stopEvents };
         sessionRef.current = s;
         setSession(s);
         setConn('on');
         push('info', 'Appareil connecté.');
         try {
           await live.start();
+          if (cfg.showLevel === '1') await cam.angleInformation('start').catch(() => undefined);
         } catch (e) {
           push('error', `Live view indisponible : ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -298,7 +415,7 @@ function Main() {
         push('error', e instanceof Error ? e.message : String(e));
       }
     },
-    [disconnect, push, refreshStatus],
+    [disconnect, push, refreshStatus, refreshSoon, queueTransfer],
   );
 
   useEffect(() => {
@@ -317,19 +434,41 @@ function Main() {
       const s = sessionRef.current;
       if (!s) return;
       if (state === 'active') void s.live.start().catch(() => undefined);
-      else if (!s.auto.current.running) s.live.stop();
+      else if (!s.auto.current.running && !s.timelapse.current.running) s.live.stop();
     });
     return () => sub.remove();
   }, []);
 
+  /** Applique les options d'affichage à la session en cours (flux continu, niveau). */
+  const applyDisplay = useCallback((next: AppSettings, prev: AppSettings) => {
+    const sess = sessionRef.current;
+    if (!sess) return;
+    if (next.smoothLiveView !== prev.smoothLiveView) sess.live.setSmooth(next.smoothLiveView === '1');
+    if (next.showLevel !== prev.showLevel) {
+      void sess.cam.angleInformation(next.showLevel === '1' ? 'start' : 'stop').catch(() => undefined);
+    }
+  }, []);
+
+  const updateSettings = useCallback(
+    (next: AppSettings) => {
+      const prev = settingsRef.current;
+      settingsRef.current = next;
+      setSettings(next);
+      applyDisplay(next, prev);
+      void saveSettings(next).catch(() => push('error', "Les réglages n'ont pas pu être enregistrés."));
+    },
+    [applyDisplay, push],
+  );
+
   const onSaveSettings = (s: AppSettings) => {
     const cameraChanged = s.cameraHost !== settings.cameraHost || s.cameraPort !== settings.cameraPort;
-    settingsRef.current = s;
-    setSettings(s);
+    updateSettings(s);
     setSettingsOpen(false);
-    void saveSettings(s).catch(() => push('error', "Les réglages n'ont pas pu être enregistrés."));
     if (cameraChanged || conn === 'off') void connect(s);
   };
+
+  const toggleSetting = (key: 'smoothLiveView' | 'showHistogram' | 'showLevel') =>
+    updateSettings({ ...settingsRef.current, [key]: settingsRef.current[key] === '1' ? '0' : '1' });
 
   const send = async (text: string) => {
     const message = text.trim();
@@ -392,17 +531,43 @@ function Main() {
       <View style={styles.header}>
         <Pressable style={styles.conn} onPress={() => (conn === 'on' ? disconnect() : void connect(settings))}>
           <View style={[styles.dot, { backgroundColor: conn === 'on' ? colors.ok : conn === 'connecting' ? '#e2b340' : colors.dim }]} />
-          <Text style={styles.connText}>
-            {conn === 'on' ? (status?.model ?? 'Connecté') : conn === 'connecting' ? 'Connexion…' : 'Se connecter'}
-            {conn === 'on' && status?.battery ? <Text style={styles.battery}>{`  ·  batterie ${BATTERY[status.battery] ?? status.battery}`}</Text> : null}
-          </Text>
+          <View>
+            <Text style={styles.connText}>
+              {conn === 'on' ? (status?.model ?? 'Connecté') : conn === 'connecting' ? 'Connexion…' : 'Se connecter'}
+            </Text>
+            {conn === 'on' && (status?.battery || card?.shotsLeft !== undefined) ? (
+              <Text style={styles.battery}>
+                {[
+                  status?.battery ? `batterie ${BATTERY[status.battery] ?? status.battery}` : null,
+                  card?.shotsLeft !== undefined ? `${card.shotsLeft} vues restantes` : null,
+                  card?.temperature && card.temperature !== 'normal' ? `température : ${card.temperature}` : null,
+                ]
+                  .filter(Boolean)
+                  .join('  ·  ')}
+              </Text>
+            ) : null}
+          </View>
         </Pressable>
-        <Pressable onPress={() => setSettingsOpen(true)} hitSlop={12}>
-          <Text style={styles.settingsLink}>Réglages</Text>
-        </Pressable>
+        <View style={styles.headerLinks}>
+          {conn === 'on' ? (
+            <Pressable onPress={() => setGalleryOpen(true)} hitSlop={12}>
+              <Text style={styles.settingsLink}>Galerie</Text>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={() => setSettingsOpen(true)} hitSlop={12}>
+            <Text style={styles.settingsLink}>Réglages</Text>
+          </Pressable>
+        </View>
       </View>
 
-      <LiveImage live={session?.live ?? null} mark={focusMark} onTap={(x, y) => void tapToFocus(x, y)} />
+      <View>
+        <LiveImage live={session?.live ?? null} mark={focusMark} onTap={(x, y) => void tapToFocus(x, y)} />
+        <Overlays
+          live={session?.live ?? null}
+          histogram={settings.showHistogram === '1'}
+          level={settings.showLevel === '1'}
+        />
+      </View>
 
       <View style={styles.bar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chips}>
@@ -438,6 +603,22 @@ function Main() {
             </Text>
           </View>
           <Pressable style={styles.stop} onPress={() => session?.auto.stop()}>
+            <Text style={styles.stopText}>Stop</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {tl?.running ? (
+        <View style={styles.autoBanner}>
+          <View style={styles.autoTextBox}>
+            <Text style={styles.autoTitle}>
+              Time-lapse · {tl.shots}
+              {tl.count ? `/${tl.count}` : ''} photos · toutes les {tl.intervalS} s
+            </Text>
+            <Text style={styles.autoNote} numberOfLines={2}>
+              {tl.note}
+            </Text>
+          </View>
+          <Pressable style={styles.stop} onPress={() => session?.timelapse.stop()}>
             <Text style={styles.stopText}>Stop</Text>
           </Pressable>
         </View>
@@ -491,9 +672,29 @@ function Main() {
         </Pressable>
       </View>
 
+      <Gallery
+        visible={galleryOpen}
+        cam={session?.cam ?? null}
+        refreshKey={galleryKey}
+        onClose={() => setGalleryOpen(false)}
+        saveToPhone={(path, size) => {
+          const cam = sessionRef.current?.cam;
+          if (!cam) return Promise.reject(new Error("L'appareil n'est pas connecté."));
+          return saveToPhone(cam, path, size);
+        }}
+        onLog={(kind, text) => push(kind, text)}
+      />
       <CameraPanel
         visible={panelOpen}
         cam={session?.cam ?? null}
+        timelapse={session?.timelapse ?? null}
+        timelapseRunning={!!tl?.running}
+        display={{
+          smooth: settings.smoothLiveView === '1',
+          histogram: settings.showHistogram === '1',
+          level: settings.showLevel === '1',
+        }}
+        onToggleDisplay={toggleSetting}
         onClose={() => setPanelOpen(false)}
         onChanged={(detail) => {
           push('action', detail);
@@ -523,6 +724,7 @@ const styles = StyleSheet.create({
   conn: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   connText: { color: colors.text, fontSize: 15, fontWeight: '600' },
+  headerLinks: { flexDirection: 'row', gap: 18 },
   settingsLink: { color: colors.dim, fontSize: 15 },
   viewfinder: { width: '100%', aspectRatio: 3 / 2, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
   viewfinderText: { color: colors.dim, fontSize: 14 },
@@ -532,7 +734,7 @@ const styles = StyleSheet.create({
   chip: { backgroundColor: colors.panel, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, marginRight: 5, alignItems: 'center' },
   menuBtn: { width: 42, height: 46, alignItems: 'center', justifyContent: 'center', borderRadius: 8, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.panel },
   menuBtnIcon: { color: colors.text, fontSize: 20 },
-  battery: { color: colors.dim, fontSize: 13, fontWeight: '400' },
+  battery: { color: colors.dim, fontSize: 12, fontWeight: '400', marginTop: 1 },
   chipLabel: { color: colors.dim, fontSize: 10, fontWeight: '700' },
   chipValue: { color: colors.text, fontSize: 14, fontWeight: '600' },
   shutter: { width: 58, height: 58, borderRadius: 29, borderWidth: 3, borderColor: colors.text, alignItems: 'center', justifyContent: 'center' },

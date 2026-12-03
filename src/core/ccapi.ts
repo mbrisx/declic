@@ -137,6 +137,40 @@ export interface LiveViewInfo {
   /** Zone de l'image live view, en pixels de la photo grande taille. */
   image: { x: number; y: number; width: number; height: number };
   frames: AfFrame[];
+  /** Histogrammes Y, R, G, B (256 valeurs chacun), si le boîtier les envoie. */
+  histogram?: number[][];
+  /** Niveau électronique en degrés, si la mesure d'angle est démarrée. */
+  angle?: { roll: number; pitch: number; posture: number };
+}
+
+export interface HistogramStats {
+  /** Luminosité moyenne de 0 (noir) à 255 (blanc). */
+  mean: number;
+  /** Part des pixels écrasés dans les noirs et brûlés dans les blancs, en %. */
+  shadowsClipped: number;
+  highlightsClipped: number;
+  /** Médiane de luminosité. */
+  median: number;
+}
+
+/** Résume l'histogramme de luminance pour l'IA et l'écran. */
+export function histogramStats(lum: number[]): HistogramStats | null {
+  const total = lum.reduce((a, b) => a + b, 0);
+  if (!total) return null;
+  let sum = 0;
+  let acc = 0;
+  let median = 0;
+  for (let i = 0; i < lum.length; i++) {
+    sum += i * lum[i];
+    if (acc < total / 2) {
+      acc += lum[i];
+      median = i;
+    }
+  }
+  const low = lum.slice(0, 3).reduce((a, b) => a + b, 0);
+  const high = lum.slice(-3).reduce((a, b) => a + b, 0);
+  const pct = (n: number) => Math.round((1000 * n) / total) / 10;
+  return { mean: Math.round(sum / total), median, shadowsClipped: pct(low), highlightsClipped: pct(high) };
 }
 
 function field(obj: string, name: string): number | null {
@@ -179,7 +213,25 @@ export function parseLiveViewInfo(bytes: Uint8Array): LiveViewInfo | null {
       });
     }
   }
-  return { image: { x, y, width, height }, frames };
+  const info: LiveViewInfo = { image: { x, y, width, height }, frames };
+  const hist = /"histogram"\s*:\s*(\[\s*\[[\s\S]*?\]\s*\])/.exec(json);
+  if (hist) {
+    try {
+      const parsed = JSON.parse(hist[1].replace(/,\s*\]/g, ']')) as unknown;
+      if (Array.isArray(parsed) && parsed.every((row) => Array.isArray(row))) info.histogram = parsed as number[][];
+    } catch {
+      // histogramme illisible : ignoré
+    }
+  }
+  const ang = /"angleinformation"\s*:\s*\{([^{}]*)\}/.exec(json);
+  if (ang) {
+    const roll = field(ang[1], 'rolling');
+    const pitch = field(ang[1], 'pitching');
+    if (roll !== null && pitch !== null) {
+      info.angle = { roll: roll / 100, pitch: pitch / 100, posture: field(ang[1], 'cameraposture') ?? 0 };
+    }
+  }
+  return info;
 }
 
 function normalize(v: unknown): string {
@@ -234,6 +286,7 @@ export class Ccapi {
   private timeoutMs: number;
   private routes = new Map<string, string>();
   private writable = new Set<string>();
+  private troubleListeners = new Set<(status: number, message: string) => void>();
   private chain: Promise<unknown> = Promise.resolve();
   private lastAdded: string | null = null;
 
@@ -275,7 +328,7 @@ export class Ccapi {
   private request<T>(
     method: string,
     path: string,
-    opts: { body?: unknown; binary?: boolean; retries?: number; timeoutMs?: number } = {},
+    opts: { body?: unknown; binary?: boolean; bytes?: boolean; retries?: number; timeoutMs?: number } = {},
   ): Promise<T> {
     return this.enqueue(async () => {
       const retries = opts.retries ?? 4;
@@ -289,6 +342,8 @@ export class Ccapi {
           } catch {
             // corps non JSON : on garde le code HTTP
           }
+          // Chaque refus est signalé, y compris ceux qu'on va réessayer (surveillance du flux continu).
+          this.troubleListeners.forEach((l) => l(res.status, message));
           // 503 couvre aussi des refus définitifs (mise au point ratée, mode incompatible) : on ne réessaie que l'occupation passagère.
           if (res.status === 503 && attempt < retries && TRANSIENT.test(message)) {
             await sleep(250 * (attempt + 1));
@@ -297,6 +352,7 @@ export class Ccapi {
           throw new CcapiError(`${explain(res.status, message)} (${method} ${path})`, res.status);
         }
         if (opts.binary) return (await responseToBase64(res)) as T;
+        if (opts.bytes) return new Uint8Array(await res.arrayBuffer()) as T;
         const text = await res.text();
         return (text ? JSON.parse(text) : {}) as T;
       }
@@ -397,7 +453,8 @@ export class Ccapi {
     const out: SettingEntry[] = [];
     for (const [name, raw] of Object.entries(all)) {
       const info = toSettingInfo(raw);
-      if (info) out.push({ name, ...info });
+      // Les réglages à plage numérique (ex. température de couleur) passent par detailSettings.
+      if (info && asOptions((raw as { ability?: unknown }).ability) !== null) out.push({ name, ...info });
     }
     return out;
   }
@@ -597,6 +654,42 @@ export class Ccapi {
     });
   }
 
+  /** Prévient des refus du boîtier (code HTTP et message), par ex. pour surveiller le flux continu. */
+  onTrouble(fn: (status: number, message: string) => void): () => void {
+    this.troubleListeners.add(fn);
+    return () => {
+      this.troubleListeners.delete(fn);
+    };
+  }
+
+  /**
+   * Ouvre le flux continu du live view (images JPEG à la suite sur une seule connexion).
+   * Hors de la file des requêtes : il dure tant qu'on ne l'interrompt pas avec le signal.
+   */
+  async openLiveStream(signal: AbortSignal): Promise<{ read(): Promise<{ done: boolean; value?: Uint8Array }> }> {
+    const res = await this.fetchImpl(this.baseUrl + this.path('shooting/liveview/scroll'), { signal });
+    if (!res.ok) {
+      let message = `HTTP ${res.status}`;
+      try {
+        const j = (await res.json()) as { message?: string };
+        if (j?.message) message = j.message;
+      } catch {
+        // corps non JSON
+      }
+      throw new CcapiError(message, res.status);
+    }
+    const body = res.body as ReadableStream<Uint8Array> | null;
+    if (!body || typeof body.getReader !== 'function') {
+      throw new CcapiError('lecture en flux non prise en charge sur ce téléphone');
+    }
+    return body.getReader();
+  }
+
+  /** Arrête le flux continu côté boîtier. */
+  async stopLiveStream(): Promise<void> {
+    await this.request('DELETE', this.path('shooting/liveview/scroll'), { retries: 0 });
+  }
+
   /** Dernière image du live view, en JPEG base64. */
   liveViewFrame(): Promise<string> {
     return this.request<string>('GET', this.path('shooting/liveview/flip'), { binary: true, retries: 1 });
@@ -613,38 +706,213 @@ export class Ccapi {
     return i >= 0 ? url.slice(i) : url;
   }
 
-  /** Chemin CCAPI de la photo la plus récente sur la carte. */
-  async lastPhotoPath(): Promise<string | null> {
-    try {
-      const ev = await this.request<{ addedcontents?: unknown }>('GET', `${this.path('event/polling')}?continue=off`, {
-        retries: 1,
-      });
-      if (Array.isArray(ev.addedcontents)) {
-        const jpgs = ev.addedcontents.filter((x): x is string => typeof x === 'string' && /\.jpe?g$/i.test(x));
-        if (jpgs.length > 0) this.lastAdded = this.toPath(jpgs[jpgs.length - 1]);
-      }
-    } catch {
-      // l'interrogation d'événements est facultative : on retombe sur le parcours de la carte
-    }
-    if (this.lastAdded) return this.lastAdded;
+  // ---------- Événements ----------
 
+  private eventListeners = new Set<(ev: CameraEvent) => void>();
+
+  onEvent(fn: (ev: CameraEvent) => void): () => void {
+    this.eventListeners.add(fn);
+    return () => {
+      this.eventListeners.delete(fn);
+    };
+  }
+
+  /**
+   * Relève les changements depuis le dernier appel (photos ajoutées ou supprimées, réglages, batterie…)
+   * et prévient les abonnés. Sans attente côté boîtier (continue=off) pour ne pas bloquer les autres requêtes.
+   */
+  async pollEvents(): Promise<CameraEvent> {
+    const raw = await this.request<Record<string, unknown>>('GET', `${this.path('event/polling')}?continue=off`, {
+      retries: 1,
+    });
+    const files = (key: string) =>
+      Array.isArray(raw[key])
+        ? (raw[key] as unknown[])
+            .filter((x): x is string => typeof x === 'string')
+            .map((u) => this.toPath(u))
+            .filter((p) => /\.[a-z0-9]{3,4}$/i.test(p))
+        : [];
+    const ev: CameraEvent = {
+      added: files('addedcontents'),
+      deleted: Array.isArray(raw.deletedcontents) ? (raw.deletedcontents as string[]).map((u) => this.toPath(String(u))) : [],
+      changed: Object.keys(raw).filter((k) => !k.endsWith('contents')),
+      battery: (raw.battery as { level?: string } | undefined)?.level,
+    };
+    const jpgs = ev.added.filter((p) => /\.jpe?g$/i.test(p));
+    if (jpgs.length > 0) this.lastAdded = jpgs[jpgs.length - 1];
+    if (ev.added.length || ev.deleted.length || ev.changed.length) this.eventListeners.forEach((l) => l(ev));
+    return ev;
+  }
+
+  // ---------- Contenu de la carte ----------
+
+  /** Photos et vidéos de la carte, les plus récentes d'abord. */
+  async listContents(limit = 300): Promise<CardFile[]> {
+    const out: CardFile[] = [];
     const storages = Ccapi.urls(await this.request<unknown>('GET', this.path('contents')));
     for (const storage of storages.reverse()) {
       const dirs = Ccapi.urls(await this.request<unknown>('GET', this.toPath(storage)));
       for (const dir of dirs.reverse()) {
         const dirPath = this.toPath(dir);
-        let page = 1;
+        let pages = 1;
         try {
-          const n = await this.request<{ pagenumber?: number }>('GET', `${dirPath}?type=jpeg&kind=number`);
-          if (typeof n.pagenumber === 'number' && n.pagenumber > 0) page = n.pagenumber;
+          const n = await this.request<{ pagenumber?: number }>('GET', `${dirPath}?kind=number`);
+          if (typeof n.pagenumber === 'number' && n.pagenumber > 0) pages = n.pagenumber;
         } catch {
-          // boîtier sans pagination : la première page suffit
+          // boîtier sans pagination : une seule page
         }
-        const files = Ccapi.urls(await this.request<unknown>('GET', `${dirPath}?type=jpeg&page=${page}`));
-        if (files.length > 0) return this.toPath(files[files.length - 1]);
+        for (let page = pages; page >= 1; page--) {
+          const urls = Ccapi.urls(await this.request<unknown>('GET', `${dirPath}?page=${page}`));
+          for (const u of urls.reverse()) {
+            const path = this.toPath(u);
+            const name = path.split('/').pop() ?? path;
+            out.push({ path, name, kind: fileKind(name) });
+            if (out.length >= limit) return out;
+          }
+        }
       }
     }
-    return null;
+    return out;
+  }
+
+  /** Vignette (petite) ou image écran (moyenne) d'une photo, en JPEG base64. */
+  preview(path: string, size: 'thumbnail' | 'display'): Promise<string> {
+    return this.request<string>('GET', `${path}?kind=${size}`, { binary: true, timeoutMs: 20000, retries: 2 });
+  }
+
+  /** Fichier complet (ou image écran) en octets, pour l'enregistrer sur le téléphone. */
+  fileBytes(path: string, size: 'main' | 'display'): Promise<Uint8Array> {
+    return this.request<Uint8Array>('GET', size === 'main' ? path : `${path}?kind=display`, {
+      bytes: true,
+      timeoutMs: 120000,
+      retries: 2,
+    });
+  }
+
+  async deleteContent(path: string): Promise<void> {
+    await this.request('DELETE', path);
+  }
+
+  /** Note (off, 1 à 5), protection (enable/disable) ou rotation (0, 90, 180, 270) d'un fichier. */
+  async modifyContent(path: string, action: 'rating' | 'protect' | 'rotate', value: string): Promise<void> {
+    await this.request('PUT', path, { body: { action, value } });
+  }
+
+  // ---------- État du boîtier ----------
+
+  async cardStatus(): Promise<CardStatus> {
+    const out: CardStatus = {};
+    try {
+      const s = await this.request<{ storagelist?: { maxsize?: number; spacesize?: number; contentsnumber?: number }[] }>(
+        'GET',
+        this.path('devicestatus/storage'),
+      );
+      const card = s.storagelist?.[0];
+      if (card) {
+        out.capacityBytes = card.maxsize;
+        out.freeBytes = card.spacesize;
+        out.files = card.contentsnumber;
+      }
+    } catch {
+      // carte absente ou information indisponible
+    }
+    try {
+      const r = await this.request<{ recordableshots?: number; remainingtime?: number }>(
+        'GET',
+        this.path('shooting/information/recordable'),
+      );
+      out.shotsLeft = r.recordableshots;
+      out.videoSecondsLeft = r.remainingtime;
+    } catch {
+      // information indisponible
+    }
+    try {
+      const t = await this.request<{ status?: string }>('GET', this.path('devicestatus/temperature'));
+      out.temperature = t.status;
+    } catch {
+      // information indisponible
+    }
+    return out;
+  }
+
+  // ---------- Fonctions du boîtier ----------
+
+  /** Réglages "fonctions" à liste de valeurs : bips, extinction de l'écran, mise en veille. */
+  async functionSetting(name: 'beep' | 'displayoff' | 'autopoweroff'): Promise<SettingInfo | null> {
+    return toSettingInfo(await this.request<unknown>('GET', this.path(`functions/${name}`)));
+  }
+
+  async setFunctionSetting(name: 'beep' | 'displayoff' | 'autopoweroff', value: string): Promise<string> {
+    const current = await this.functionSetting(name);
+    if (!current) throw new CcapiError(`Fonction indisponible : ${name}`);
+    const exact = matchOption(value, current.options);
+    if (exact === null) throw new CcapiError(`Valeur "${value}" refusée. Valeurs possibles : ${current.options.join(', ')}`);
+    await this.request('PUT', this.path(`functions/${name}`), { body: { value: exact } });
+    return exact;
+  }
+
+  /** Nom inscrit dans les métadonnées des photos (auteur, copyright, propriétaire) ou surnom du boîtier. */
+  async registeredName(kind: RegisteredName): Promise<string> {
+    const j = await this.request<Record<string, unknown>>('GET', this.path(`functions/registeredname/${kind}`));
+    return typeof j[kind] === 'string' ? (j[kind] as string) : '';
+  }
+
+  async setRegisteredName(kind: RegisteredName, value: string): Promise<void> {
+    await this.request('PUT', this.path(`functions/registeredname/${kind}`), { body: { [kind]: value } });
+  }
+
+  /** Met le boîtier à l'heure du téléphone. */
+  async syncDateTime(now = new Date()): Promise<string> {
+    const value = rfc1123WithOffset(now);
+    await this.request('PUT', this.path('functions/datetime'), { body: { datetime: value, dst: false } });
+    return value;
+  }
+
+  // ---------- Déclencheur manuel ----------
+
+  /** Appui mi-course (verrouille mise au point et exposition), appui complet, ou relâchement. */
+  async shutterButton(action: 'half_press' | 'full_press' | 'release', af = true): Promise<void> {
+    await this.request('POST', this.path('shooting/control/shutterbutton/manual'), {
+      body: { action, af },
+      timeoutMs: 20000,
+    });
+  }
+
+  /**
+   * Pose longue : le boîtier doit être en M avec la vitesse sur "bulb". Le déclencheur est tenu enfoncé
+   * pendant la durée demandée, puis relâché, même en cas d'erreur.
+   */
+  async bulb(seconds: number, shouldStop: () => boolean = () => false): Promise<void> {
+    const all = await this.request<Record<string, unknown>>('GET', this.path('shooting/settings'));
+    const tv = toSettingInfo(all['tv'])?.value;
+    if (tv !== 'bulb') {
+      throw new CcapiError(`Pose longue impossible : la vitesse est ${tv ?? 'inconnue'}. Mets le boîtier en M et la vitesse sur Bulb.`);
+    }
+    await this.shutterButton('full_press', false);
+    try {
+      const end = Date.now() + seconds * 1000;
+      while (Date.now() < end && !shouldStop()) await sleep(Math.min(250, end - Date.now()));
+    } finally {
+      await this.shutterButton('release', false).catch(() => this.releaseControls());
+    }
+  }
+
+  // ---------- Niveau électronique ----------
+
+  async angleInformation(action: 'start' | 'stop'): Promise<void> {
+    await this.request('POST', this.path('shooting/liveview/angleinformation'), { body: { action }, retries: 1 });
+  }
+
+  /** Chemin CCAPI de la photo la plus récente sur la carte. */
+  async lastPhotoPath(): Promise<string | null> {
+    try {
+      await this.pollEvents();
+    } catch {
+      // l'interrogation d'événements est facultative : on retombe sur le parcours de la carte
+    }
+    if (this.lastAdded) return this.lastAdded;
+    const files = await this.listContents(20);
+    return files.find((f) => f.kind === 'jpeg')?.path ?? null;
   }
 
   /** Dernière photo en taille écran (JPEG base64), pour l'afficher ou la montrer à l'IA. */
@@ -654,4 +922,53 @@ export class Ccapi {
     const base64 = await this.request<string>('GET', `${path}?kind=display`, { binary: true, timeoutMs: 20000 });
     return { path, base64 };
   }
+}
+
+export interface CameraEvent {
+  /** Fichiers ajoutés sur la carte (chemins CCAPI). */
+  added: string[];
+  deleted: string[];
+  /** Noms des éléments signalés comme changés (réglages, batterie, live view…). */
+  changed: string[];
+  battery?: string;
+}
+
+export type FileKind = 'jpeg' | 'raw' | 'video' | 'other';
+
+export interface CardFile {
+  path: string;
+  name: string;
+  kind: FileKind;
+}
+
+export interface CardStatus {
+  capacityBytes?: number;
+  freeBytes?: number;
+  files?: number;
+  shotsLeft?: number;
+  videoSecondsLeft?: number;
+  temperature?: string;
+}
+
+export type RegisteredName = 'author' | 'copyright' | 'ownername' | 'nickname';
+
+export function fileKind(name: string): FileKind {
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'jpg' || ext === 'jpeg') return 'jpeg';
+  if (ext === 'cr3' || ext === 'cr2') return 'raw';
+  if (ext === 'mp4' || ext === 'mov') return 'video';
+  return 'other';
+}
+
+/** Format attendu par le boîtier : "Tue, 01 Jan 2019 01:23:45 +0900" (heure locale du téléphone). */
+export function rfc1123WithOffset(d: Date): string {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const p = (n: number) => String(n).padStart(2, '0');
+  const off = -d.getTimezoneOffset();
+  const sign = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  return `${days[d.getDay()]}, ${p(d.getDate())} ${months[d.getMonth()]} ${d.getFullYear()} ${p(d.getHours())}:${p(
+    d.getMinutes(),
+  )}:${p(d.getSeconds())} ${sign}${p(Math.floor(abs / 60))}${p(abs % 60)}`;
 }

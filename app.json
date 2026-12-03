@@ -32,6 +32,17 @@
             "usesCleartextTraffic": true
           }
         }
+      ],
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "Déclic enregistre les photos de l'appareil dans l'album Déclic.",
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "photo",
+            "video"
+          ]
+        }
       ]
     ],
     "owner": "mbris",

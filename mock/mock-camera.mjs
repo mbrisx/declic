@@ -9,7 +9,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const FRAME = readFileSync(join(here, 'frame.jpg'));
 
 const AV = ['f3.5', 'f4.0', 'f4.5', 'f5.0', 'f5.6', 'f6.3', 'f7.1', 'f8.0', 'f11', 'f16', 'f22'];
-const TV = ['30"', '1"', '0"5', '1/15', '1/30', '1/60', '1/125', '1/250', '1/500', '1/1000', '1/4000'];
+const TV = ['bulb', '30"', '1"', '0"5', '1/15', '1/30', '1/60', '1/125', '1/250', '1/500', '1/1000', '1/4000'];
 const ISO = ['auto', '100', '200', '400', '800', '1600', '3200', '6400', '12800', '25600'];
 const EXPOSURE = ['-3.0', '-2.0', '-1.0', '-0_2/3', '-0_1/3', '+0.0', '+0_1/3', '+0_2/3', '+1.0', '+2.0', '+3.0'];
 
@@ -53,6 +53,17 @@ const ROUTES = [
   'shooting/liveview/afframeposition',
   'event/polling',
   'event/monitoring',
+  'shooting/information/recordable',
+  'shooting/liveview/scroll',
+  'shooting/liveview/angleinformation',
+  'functions/datetime',
+  'functions/beep',
+  'functions/displayoff',
+  'functions/autopoweroff',
+  'functions/registeredname/author',
+  'functions/registeredname/copyright',
+  'functions/registeredname/ownername',
+  'functions/registeredname/nickname',
 ];
 
 const SENSOR = { width: 6000, height: 4000 };
@@ -71,6 +82,7 @@ const READ_ONLY = new Set([
   'shooting/liveview/flipdetail',
   'event/polling',
   'event/monitoring',
+  'shooting/information/recordable',
 ]);
 
 function inRange(r, v) {
@@ -94,9 +106,12 @@ function validValue(setting, value) {
 }
 
 /**
- * @param {{ mode?: 'm' | 'av', busyShots?: number, outOfFocus?: boolean }} [options]
+ * @param {{ mode?: 'm' | 'av', busyShots?: number, outOfFocus?: boolean, files?: string[],
+ *            streamBlocksOthers?: boolean, streamFrames?: number }} [options]
  *   mode "av" rend la vitesse non modifiable ; busyShots fait répondre 503 "Device busy" aux N premiers
- *   déclenchements ; outOfFocus fait échouer tout déclenchement avec "Out of focus".
+ *   déclenchements ; outOfFocus fait échouer tout déclenchement avec "Out of focus" ; files : contenu
+ *   initial de la carte ; streamBlocksOthers : pendant le flux continu, les autres commandes répondent
+ *   "Device busy" ; streamFrames : nombre d'images envoyées par le flux avant qu'il ne se fige.
  */
 export function createMockCamera(options = {}) {
   const mode = options.mode ?? 'm';
@@ -143,8 +158,23 @@ export function createMockCamera(options = {}) {
     afStops: 0,
     shots: 0,
     busyShots: options.busyShots ?? 0,
-    files: ['IMG_0001.JPG'],
+    files: options.files ?? ['IMG_0001.JPG'],
+    meta: {},
     added: [],
+    changed: {},
+    pressed: false,
+    bulbs: [],
+    angleOn: false,
+    streaming: 0,
+    streamBlocksOthers: options.streamBlocksOthers ?? false,
+    streamFrames: options.streamFrames ?? Infinity,
+    functions: {
+      beep: { value: 'enable', ability: ['enable', 'disable', 'disabletouch'] },
+      displayoff: { value: '60', ability: ['10', '20', '30', '60', '120', '180'] },
+      autopoweroff: { value: 'disable', ability: ['30', '60', '180', '300', '600', 'disable'] },
+    },
+    names: { author: '', copyright: '', ownername: '', nickname: 'M50' },
+    datetime: null,
     focus: [],
     requests: [],
   };
@@ -190,6 +220,9 @@ export function createMockCamera(options = {}) {
       const prefix = '/ccapi/ver100/';
       if (!url.pathname.startsWith(prefix)) return json(404, { message: 'Not Found' });
       const route = url.pathname.slice(prefix.length);
+      if (state.streaming > 0 && state.streamBlocksOthers && route !== 'shooting/liveview/scroll') {
+        return json(503, { message: 'Device busy' });
+      }
 
       if (route === 'deviceinformation') {
         return json(200, { productname: 'Canon EOS M50m2', firmwareversion: '1.0.4', manufacturer: 'Canon.Inc' });
@@ -211,6 +244,7 @@ export function createMockCamera(options = {}) {
           if (setting.readOnly) return json(405, { message: 'Method Not Allowed' });
           if (!validValue(setting, body.value)) return json(400, { message: 'Invalid parameter' });
           setting.value = body.value;
+          state.changed[name.replace(/\//g, '_')] = setting;
           return json(200, { value: setting.value });
         }
       }
@@ -242,7 +276,23 @@ export function createMockCamera(options = {}) {
         return json(200, {});
       }
       if (route === 'shooting/control/shutterbutton/manual' && req.method === 'POST') {
-        if (body.action === 'release') state.afActive = false;
+        if (body.action === 'release') {
+          state.afActive = false;
+          if (state.pressed && state.settings.tv.value === 'bulb') {
+            state.bulbs.push(Date.now() - state.pressedAt);
+            state.shots++;
+            const name = `IMG_${String(state.files.length + 1).padStart(4, '0')}.JPG`;
+            state.files.push(name);
+            state.added.push(`${base}/ccapi/ver100/contents/sd/100CANON/${name}`);
+          }
+          state.pressed = false;
+        } else if (body.action === 'full_press') {
+          state.pressed = true;
+          state.pressedAt = Date.now();
+        } else if (body.action === 'half_press') {
+          state.afActive = true;
+          state.afDone = body.af !== false;
+        }
         return json(200, {});
       }
       if (route === 'shooting/control/moviemode') {
@@ -300,7 +350,15 @@ export function createMockCamera(options = {}) {
                 sizex: SENSOR.width,
                 sizey: SENSOR.height,
               },
+              // Histogramme de luminance d'une scène plutôt sombre, puis R, G, B.
+              histogram: [
+                Array.from({ length: 256 }, (_, i) => (i < 3 ? 400 : Math.max(0, 200 - Math.abs(i - 70) * 3))),
+                Array.from({ length: 256 }, () => 10),
+                Array.from({ length: 256 }, () => 10),
+                Array.from({ length: 256 }, () => 10),
+              ],
             },
+            ...(state.angleOn ? { angleinformation: { cameraposture: 0, rolling: 250, pitching: -120 } } : {}),
           }),
         );
         // Format Canon : 0xFF 0x00, type (0x01 = informations), taille sur 4 octets, données, 0xFF 0xFF.
@@ -315,21 +373,113 @@ export function createMockCamera(options = {}) {
         return;
       }
 
+      if (route === 'shooting/liveview/angleinformation' && req.method === 'POST') {
+        state.angleOn = body.action === 'start';
+        return json(200, {});
+      }
+      if (route === 'shooting/liveview/scroll') {
+        if (req.method === 'DELETE') {
+          state.streamStopRequests = (state.streamStopRequests ?? 0) + 1;
+          return json(200, {});
+        }
+        if (!state.liveView) return json(503, { message: 'Live view not started' });
+        // Flux continu : images JPEG à la suite, en transfert "chunked", jusqu'à la déconnexion du client.
+        state.streaming++;
+        res.writeHead(200, { 'Content-Type': 'image/octet-stream' });
+        let sent = 0;
+        const timer = setInterval(() => {
+          if (sent >= state.streamFrames) return; // flux figé : plus rien n'arrive
+          sent++;
+          // Découpe volontairement chaque image en deux morceaux pour tester le recollage.
+          const cut = Math.floor(FRAME.length / 2);
+          res.write(FRAME.subarray(0, cut));
+          res.write(FRAME.subarray(cut));
+        }, 60);
+        const done = () => {
+          clearInterval(timer);
+          state.streaming = Math.max(0, state.streaming - 1);
+        };
+        // "close" de la réponse = déconnexion du client (celui de la requête arrive dès la fin du corps).
+        res.on('close', done);
+        return;
+      }
+
       if (route === 'event/polling') {
+        const out = { ...state.changed };
+        state.changed = {};
         const added = state.added;
         state.added = [];
-        return json(200, added.length > 0 ? { addedcontents: added } : {});
+        if (added.length > 0) out.addedcontents = added;
+        return json(200, out);
+      }
+
+      if (route === 'devicestatus/storage') {
+        return json(200, {
+          storagelist: [{ name: 'sd', url: `${base}/ccapi/ver100/contents/sd`, accesscapability: 'readwrite', maxsize: 32e9, spacesize: 20e9, contentsnumber: state.files.length }],
+        });
+      }
+      if (route === 'devicestatus/temperature') return json(200, { status: 'normal' });
+      if (route === 'shooting/information/recordable') return json(200, { recordableshots: 2450, remainingtime: 5400 });
+
+      if (route.startsWith('functions/registeredname/')) {
+        const kind = route.slice('functions/registeredname/'.length);
+        if (!(kind in state.names)) return json(404, { message: 'Not Found' });
+        if (req.method === 'PUT') state.names[kind] = String(body[kind] ?? '');
+        return json(200, { [kind]: state.names[kind] });
+      }
+      if (route === 'functions/datetime') {
+        if (req.method === 'PUT') {
+          if (!/^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} [+-]\d{4}$/.test(body.datetime ?? '')) {
+            return json(400, { message: 'Invalid parameter' });
+          }
+          state.datetime = body.datetime;
+          return json(200, {});
+        }
+        return json(200, { datetime: state.datetime ?? 'Thu, 01 Jan 2026 00:00:00 +0000', dst: false });
+      }
+      if (route.startsWith('functions/') && state.functions[route.slice('functions/'.length)]) {
+        const f = state.functions[route.slice('functions/'.length)];
+        if (req.method === 'PUT') {
+          if (!f.ability.includes(body.value)) return json(400, { message: 'Invalid parameter' });
+          f.value = body.value;
+        }
+        return json(200, f);
       }
 
       if (route === 'contents') return json(200, { url: [`${base}/ccapi/ver100/contents/sd`] });
       if (route === 'contents/sd') return json(200, { url: [`${base}/ccapi/ver100/contents/sd/100CANON`] });
       if (route === 'contents/sd/100CANON') {
-        if (url.searchParams.get('kind') === 'number') return json(200, { contentsnumber: state.files.length, pagenumber: 1 });
-        return json(200, { url: state.files.map((f) => `${base}/ccapi/ver100/contents/sd/100CANON/${f}`) });
+        // Pagination réduite (3 fichiers par page) pour tester le parcours de plusieurs pages.
+        const per = 3;
+        const pages = Math.max(1, Math.ceil(state.files.length / per));
+        if (url.searchParams.get('kind') === 'number') return json(200, { contentsnumber: state.files.length, pagenumber: pages });
+        const page = Number(url.searchParams.get('page') ?? '1');
+        const type = url.searchParams.get('type');
+        let list = state.files.slice((page - 1) * per, page * per);
+        if (type === 'jpeg') list = list.filter((f) => /\.jpe?g$/i.test(f));
+        return json(200, { url: list.map((f) => `${base}/ccapi/ver100/contents/sd/100CANON/${f}`) });
       }
       if (route.startsWith('contents/sd/100CANON/')) {
         const file = route.slice('contents/sd/100CANON/'.length);
         if (!state.files.includes(file)) return json(404, { message: 'Not Found' });
+        if (req.method === 'DELETE') {
+          if (state.meta[file]?.protect === 'enable') return json(503, { message: 'Protected' });
+          state.files = state.files.filter((f) => f !== file);
+          return json(200, {});
+        }
+        if (req.method === 'PUT') {
+          state.meta[file] = { ...(state.meta[file] ?? {}), [body.action]: body.value };
+          return json(200, {});
+        }
+        const kind = url.searchParams.get('kind');
+        if (!/\.jpe?g$/i.test(file) && kind && kind !== 'main') return json(400, { message: 'Illegal query parameter' });
+        if (kind === 'main' || !kind) {
+          // Fichier "d'origine" : l'image de test répétée pour avoir une taille réaliste.
+          const big = Buffer.concat(Array.from({ length: 8 }, () => FRAME));
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': big.length });
+          res.end(big);
+          return;
+        }
         return jpeg();
       }
       return json(404, { message: 'Not Found' });

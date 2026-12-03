@@ -9,6 +9,12 @@ export interface AppSettings {
   autoIntervalS: string;
   autoMaxShots: string;
   autoMaxMinutes: string;
+  /** Transfert automatique des nouvelles photos vers le téléphone : off, display (taille écran) ou main (original). */
+  autoTransfer: 'off' | 'display' | 'main';
+  /** Live view en flux continu (expérimental), avec retour automatique au mode image par image. */
+  smoothLiveView: '0' | '1';
+  showHistogram: '0' | '1';
+  showLevel: '0' | '1';
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -20,6 +26,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoIntervalS: '3',
   autoMaxShots: '10',
   autoMaxMinutes: '10',
+  autoTransfer: 'off',
+  smoothLiveView: '0',
+  showHistogram: '0',
+  showLevel: '0',
 };
 
 const KEY = 'declic.settings.v1';

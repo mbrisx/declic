@@ -5,6 +5,10 @@ App Android (Expo / React Native) pour piloter un Canon EOS M50 Mark II depuis l
 - Commandes en langage naturel : "passe à f/4 et ISO 400, puis prends 3 photos". Le micro du clavier Android sert de dictée vocale.
 - Mode auto par vision : l'IA regarde le live view à intervalle régulier et applique une consigne ("déclenche dès que quelqu'un sourit", "garde une exposition correcte").
 - Live view, déclencheur manuel, mise au point en touchant le live view, et panneau de réglages manuel (tous les réglages exposés par le boîtier, autofocus, mise au point fine, vidéo) en touchant la barre des réglages.
+- Galerie de la carte : vignettes, aperçu, copie vers l'album « Déclic » du téléphone (taille écran ou original), note, protection, suppression avec confirmation. Transfert automatique des nouvelles photos, désactivé par défaut (Réglages de l'app).
+- Histogramme et niveau électronique en surimpression, état du boîtier (vues restantes, espace carte, température).
+- Mi-course, pose longue (Bulb), time-lapse, mise à l'heure, auteur et copyright, bips, mise en veille.
+- Live view fluide en option (flux continu du boîtier), avec retour automatique au mode image par image s'il se fige ou gêne les commandes.
 
 Le téléphone parle directement au boîtier (Camera Control API de Canon, HTTP) et à l'API Anthropic. Aucun serveur intermédiaire.
 
@@ -65,6 +69,14 @@ npm run typecheck
 | `focus_on_point` | Place le collimateur AF sur un sujet repéré dans le live view, puis autofocus |
 | `record_video` | Début et fin d'enregistrement |
 | `start_auto_mode` / `stop_auto_mode` | Mode auto par vision |
+| `list_photos` / `view_photo` | Liste les fichiers de la carte, regarde une photo |
+| `send_to_phone` | Copie des photos dans l'album « Déclic » du téléphone |
+| `rate_photo` | Note et protection d'une photo (pas de suppression par l'IA) |
+| `get_histogram` / `get_level` | Histogramme du live view, inclinaison du boîtier |
+| `shutter_half_press` / `shutter_release` | Déclencheur à mi-course |
+| `long_exposure` | Pose longue en Bulb (mode M) |
+| `start_timelapse` / `stop_timelapse` | Time-lapse avec intervalle, nombre et durée maximale |
+| `camera_function` | Mise à l'heure, auteur, copyright, bips, extinction écran, mise en veille |
 
 ## Limites
 
@@ -74,6 +86,9 @@ npm run typecheck
 - Garde-fous du mode auto : nombre maximal de photos, durée maximale, arrêt après 4 erreurs consécutives. Chaque analyse est un appel payant à l'API.
 - Les routes utilisées ont été vérifiées contre la référence officielle Canon (CCAPI Reference v1.4.0, table de l'EOS M50 Mark II), et le faux boîtier annonce les mêmes. L'app n'a pas encore tourné sur le boîtier réel.
 - Sur le M50 Mark II, le mode AF (One-Shot ou Servo) se lit mais ne se change pas à distance.
+- La pose longue exige le mode M et la vitesse sur Bulb. Le time-lapse s'arrête après 3 erreurs consécutives ou à la durée maximale.
+- Les fichiers RAW copiés sur le téléphone ne s'affichent pas dans toutes les galeries Android.
+- L'IA ne peut pas supprimer de photos ni formater la carte. La suppression se fait depuis la galerie, avec confirmation.
 - Si un compte est défini dans le menu Camera Control API du boîtier, la CCAPI exige une authentification que l'app ne gère pas.
 
 ## Organisation du code
@@ -86,6 +101,9 @@ src/core/llm.ts         appel à l'API Messages d'Anthropic
 src/core/tools.ts       outils exposés à l'IA
 src/core/agent.ts       commandes en langage naturel
 src/core/autopilot.ts   mode auto par vision
+src/core/timelapse.ts   time-lapse annulable
+src/phone/save.ts       copie vers l'album du téléphone
+src/ui/                 galerie, panneau de réglages, surimpressions, réglages de l'app
 src/settings.ts         réglages (stockage chiffré)
 mock/                   faux boîtier CCAPI
 tests/                  tests du coeur

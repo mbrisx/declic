@@ -8,8 +8,9 @@ import { createMockCamera } from '../mock/mock-camera.mjs';
 import { Agent } from '../src/core/agent';
 import { Autopilot, type AutoState } from '../src/core/autopilot';
 import { base64ToBytes, bytesToBase64, sleep } from '../src/core/base64';
-import { Ccapi, CcapiError, matchOption, parseLiveViewInfo } from '../src/core/ccapi';
-import { LiveView } from '../src/core/liveview';
+import { Ccapi, CcapiError, histogramStats, matchOption, parseLiveViewInfo, rfc1123WithOffset, type CameraEvent } from '../src/core/ccapi';
+import { extractJpeg, LiveView, type LiveStatus } from '../src/core/liveview';
+import { Timelapse, type TimelapseState } from '../src/core/timelapse';
 import { listModels, type ContentBlock, type LlmResponse } from '../src/core/llm';
 import { executeTool, type AutoController } from '../src/core/tools';
 
@@ -374,6 +375,292 @@ const tests: [string, () => Promise<void>][] = [
         await assert.rejects(listModels({ apiKey: '' }), /clé API/);
       } finally {
         await new Promise<void>((r) => server.close(() => r()));
+      }
+    },
+  ],
+  [
+    'galerie : liste récente d’abord sur plusieurs pages, aperçus, octets, note, protection, suppression',
+    async () => {
+      const mock = createMockCamera({ files: ['IMG_0001.JPG', 'IMG_0002.CR3', 'MVI_0003.MP4', 'IMG_0004.JPG', 'IMG_0005.JPG'] });
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const files = await cam.listContents();
+        assert.deepEqual(files.map((f) => f.name), ['IMG_0005.JPG', 'IMG_0004.JPG', 'MVI_0003.MP4', 'IMG_0002.CR3', 'IMG_0001.JPG']);
+        assert.deepEqual(files.map((f) => f.kind), ['jpeg', 'jpeg', 'video', 'raw', 'jpeg']);
+        assert.equal((await cam.listContents(2)).length, 2);
+
+        assert.ok((await cam.preview(files[0].path, 'thumbnail')).startsWith('/9j/'));
+        const main = await cam.fileBytes(files[0].path, 'main');
+        const display = await cam.fileBytes(files[0].path, 'display');
+        assert.ok(main.length > display.length * 4, 'fichier d’origine plus gros que l’image écran');
+        assert.equal(main[0], 0xff);
+
+        await cam.modifyContent(files[1].path, 'rating', '4');
+        await cam.modifyContent(files[1].path, 'protect', 'enable');
+        assert.deepEqual(mock.state.meta['IMG_0004.JPG'], { rating: '4', protect: 'enable' });
+        await assert.rejects(cam.deleteContent(files[1].path), /Protected/);
+        await cam.deleteContent(files[0].path);
+        assert.ok(!mock.state.files.includes('IMG_0005.JPG'));
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'événements : réglage changé, nouvelle photo, abonnés prévenus',
+    async () => {
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const seen: CameraEvent[] = [];
+        const off = cam.onEvent((e) => seen.push(e));
+        await cam.setSetting('iso', '400');
+        await cam.shoot(true);
+        const ev = await cam.pollEvents();
+        assert.ok(ev.changed.includes('iso'));
+        assert.deepEqual(ev.added, ['/ccapi/ver100/contents/sd/100CANON/IMG_0002.JPG']);
+        assert.equal(seen.length, 1);
+        const empty = await cam.pollEvents();
+        assert.equal(empty.added.length + empty.changed.length, 0);
+        assert.equal(seen.length, 1, 'pas de notification sans changement');
+        off();
+        assert.equal(await cam.lastPhotoPath(), '/ccapi/ver100/contents/sd/100CANON/IMG_0002.JPG');
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'état et fonctions du boîtier : carte, heure, noms, bips, écran',
+    async () => {
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const card = await cam.cardStatus();
+        assert.deepEqual(card, { capacityBytes: 32e9, freeBytes: 20e9, files: 1, shotsLeft: 2450, videoSecondsLeft: 5400, temperature: 'normal' });
+
+        assert.equal(rfc1123WithOffset(new Date(2026, 11, 3, 9, 5, 7)).slice(0, 25), 'Thu, 03 Dec 2026 09:05:07');
+        const sent = await cam.syncDateTime();
+        assert.equal(mock.state.datetime, sent, 'format accepté par le boîtier');
+
+        await cam.setRegisteredName('author', 'Menahem Bris');
+        assert.equal(await cam.registeredName('author'), 'Menahem Bris');
+        assert.equal(await cam.setFunctionSetting('displayoff', '30'), '30');
+        assert.equal(await cam.setFunctionSetting('beep', 'DISABLE'), 'disable');
+        await assert.rejects(cam.setFunctionSetting('autopoweroff', '5'), /Valeurs possibles/);
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'déclencheur : mi-course, pose longue en Bulb, refus hors Bulb',
+    async () => {
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        await cam.shutterButton('half_press', true);
+        assert.equal(mock.state.afActive, true);
+        await cam.shutterButton('release', false);
+        assert.equal(mock.state.afActive, false);
+
+        await assert.rejects(cam.bulb(1), /vitesse est 1\/125.*Bulb/);
+        await cam.setSetting('tv', 'bulb');
+        await cam.bulb(0.4);
+        assert.equal(mock.state.bulbs.length, 1);
+        assert.ok(mock.state.bulbs[0] >= 350, 'déclencheur tenu pendant la pose');
+        assert.equal(mock.state.pressed, false, 'toujours relâché');
+        assert.equal(mock.state.shots, 1);
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'histogramme et niveau électronique',
+    async () => {
+      assert.equal(histogramStats(new Array(256).fill(0)), null);
+      const flat = histogramStats(Array.from({ length: 256 }, () => 1));
+      assert.equal(flat?.mean, 128);
+      assert.equal(flat?.shadowsClipped, 1.2);
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        await cam.startLiveView();
+        const info = await cam.liveViewInfo();
+        assert.equal(info.histogram?.length, 4);
+        const stats = histogramStats(info.histogram![0])!;
+        assert.ok(stats.mean < 100 && stats.shadowsClipped > 5, 'scène sombre avec noirs bouchés');
+        assert.equal(info.angle, undefined, 'pas de niveau avant démarrage');
+        await cam.angleInformation('start');
+        const lvl = (await cam.liveViewInfo()).angle;
+        assert.deepEqual(lvl, { roll: 2.5, pitch: -1.2, posture: 0 });
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'time-lapse : série complète, arrêt immédiat, pose trop longue refusée',
+    async () => {
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        const states: TimelapseState[] = [];
+        const tl = new Timelapse(cam, (st) => states.push(st));
+        assert.throws(() => tl.start({ intervalS: 2, bulbS: 3 }), /plus courte que l'intervalle/);
+        assert.match(tl.start({ intervalS: 1, count: 3 }), /une photo toutes les 1 s, arrêt après 3 photos/);
+        const deadline = Date.now() + 8000;
+        while (tl.current.running && Date.now() < deadline) await sleep(50);
+        assert.equal(mock.state.shots, 3);
+        assert.match(tl.current.note, /Terminé : 3 photos/);
+
+        tl.start({ intervalS: 30, count: 0, maxMinutes: 5 });
+        await sleep(300);
+        const t0 = Date.now();
+        assert.match(tl.stop(), /arrêté après 1 photo/);
+        await sleep(400);
+        assert.equal(mock.state.shots, 4, 'aucune photo après l’arrêt');
+        assert.ok(Date.now() - t0 < 1000);
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'live view fluide : flux continu découpé, arrêt propre',
+    async () => {
+      const frame = new Uint8Array([1, 0xff, 0xd8, 9, 9, 0xff, 0xd9, 0xff, 0xd8, 7]);
+      const got = extractJpeg(frame);
+      assert.deepEqual([...got!.frame], [0xff, 0xd8, 9, 9, 0xff, 0xd9]);
+      assert.equal(extractJpeg(frame, got!.end), null, 'image incomplète laissée en attente');
+
+      const mock = createMockCamera();
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const live = new LiveView(cam, 50);
+        const frames: string[] = [];
+        live.subscribe((f) => frames.push(f));
+        live.setSmooth(true);
+        await live.start();
+        assert.equal(live.currentMode, 'stream');
+        await sleep(800);
+        assert.ok(frames.length >= 4, `images reçues : ${frames.length}`);
+        assert.ok(frames.every((f) => f.startsWith('/9j/')), 'images entières recollées');
+        assert.equal(mock.state.streaming, 1);
+        // Les autres commandes passent pendant le flux.
+        assert.equal(await cam.setSetting('iso', '200'), '200');
+        live.stop();
+        await sleep(200);
+        assert.equal(mock.state.streaming, 0, 'connexion du flux fermée');
+        assert.equal(mock.state.streamStopRequests, 1, 'flux arrêté côté boîtier');
+        live.dispose();
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'live view fluide : retour automatique au mode sûr si le flux se fige ou bloque le boîtier',
+    async () => {
+      const mock = createMockCamera({ streamFrames: 2 });
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const live = new LiveView(cam, 50);
+        const statuses: LiveStatus[] = [];
+        live.onStatus((st) => statuses.push(st));
+        let frames = 0;
+        live.subscribe(() => frames++);
+        live.setSmooth(true);
+        await live.start();
+        await sleep(4200);
+        assert.equal(live.currentMode, 'flip');
+        assert.match(statuses[statuses.length - 1].notice ?? '', /plus d'image reçue/);
+        const before = frames;
+        await sleep(400);
+        assert.ok(frames > before, 'le live view continue en mode image par image');
+        live.dispose();
+      } finally {
+        await mock.close();
+      }
+
+      const blocking = createMockCamera({ streamBlocksOthers: true });
+      const port2 = await blocking.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port2);
+        await cam.connect();
+        const live = new LiveView(cam, 50);
+        const statuses: LiveStatus[] = [];
+        live.onStatus((st) => statuses.push(st));
+        live.setSmooth(true);
+        await live.start();
+        await sleep(300);
+        // Le boîtier refuse les commandes pendant le flux : le flux est coupé dès le 2e refus,
+        // et la commande passe grâce aux nouvelles tentatives.
+        const t0 = Date.now();
+        assert.equal(await cam.setSetting('iso', '800'), '800');
+        assert.ok(Date.now() - t0 < 2500, 'commande retardée de peu');
+        assert.equal(live.currentMode, 'flip');
+        assert.match(statuses[statuses.length - 1].notice ?? '', /refusait les autres commandes/);
+        assert.equal(blocking.state.settings.iso.value, '800');
+        live.dispose();
+      } finally {
+        await blocking.close();
+      }
+    },
+  ],
+  [
+    'outils IA : galerie, envoi sur le téléphone, note, histogramme, niveau, time-lapse, fonctions',
+    async () => {
+      const mock = createMockCamera({ files: ['IMG_0001.JPG', 'IMG_0002.JPG'] });
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const live = new LiveView(cam);
+        await cam.startLiveView();
+        const saved: string[] = [];
+        const tl = new Timelapse(cam, () => undefined);
+        const ctx = {
+          cam,
+          live,
+          auto: noAuto,
+          timelapse: tl,
+          saveToPhone: async (path: string, size: 'display' | 'main') => {
+            saved.push(`${path.split('/').pop()}:${size}`);
+            return path;
+          },
+        };
+        assert.match(String(await executeTool('list_photos', {}, ctx)), /IMG_0002\.JPG.*IMG_0001\.JPG/);
+        const view = (await executeTool('view_photo', { name: 'img_0001' }, ctx)) as ContentBlock[];
+        assert.equal(view[1].type, 'image');
+        assert.match(String(await executeTool('send_to_phone', { names: ['IMG_0002.JPG', 'NOPE.JPG'] }, ctx)), /IMG_0002\.JPG\. Échecs : NOPE\.JPG \(introuvable\)/);
+        assert.deepEqual(saved, ['IMG_0002.JPG:display']);
+        assert.match(String(await executeTool('rate_photo', { name: 'IMG_0001.JPG', rating: '5', protect: true }, ctx)), /5 étoile\(s\), protégée/);
+        assert.match(String(await executeTool('get_histogram', {}, ctx)), /"noirs_bouches_pct"/);
+        assert.match(String(await executeTool('get_level', {}, ctx)), /"roulis_deg":2.5/);
+        assert.match(String(await executeTool('camera_function', { action: 'sync_time' }, ctx)), /mis à l'heure/);
+        assert.match(String(await executeTool('start_timelapse', { interval_s: 5, count: 2 }, ctx)), /Time-lapse lancé/);
+        assert.match(String(await executeTool('get_camera_status', {}, ctx)), /"time_lapse":"actif/);
+        assert.match(String(await executeTool('stop_timelapse', {}, ctx)), /arrêté/);
+        assert.match(String(await executeTool('get_camera_status', {}, ctx)), /"shotsLeft":2450/);
+      } finally {
+        await mock.close();
       }
     },
   ],

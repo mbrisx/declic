@@ -1,8 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { Ccapi, DetailSetting, SettingEntry, SettingField } from '../core/ccapi';
+import type { CardStatus, Ccapi, DetailSetting, SettingEntry, SettingField, SettingInfo } from '../core/ccapi';
+import type { Timelapse } from '../core/timelapse';
 import { colors } from './theme';
 
 const LABELS: Record<string, string> = {
@@ -118,15 +120,32 @@ function summary(detail: DetailSetting): string {
   return detail.fields.map((f) => (f.key ? `${SHORT[f.key] ?? f.key} ${f.value}` : String(f.value))).join(' · ');
 }
 
+type DisplayKey = 'smoothLiveView' | 'showHistogram' | 'showLevel';
+
+const FUNCTION_LABELS: Record<'beep' | 'displayoff' | 'autopoweroff', string> = {
+  beep: 'Bips',
+  displayoff: "Extinction de l'écran (s)",
+  autopoweroff: 'Mise en veille (s)',
+};
+
+function formatBytes(n?: number): string {
+  if (n === undefined) return '?';
+  return n >= 1e9 ? `${(n / 1e9).toFixed(1)} Go` : `${Math.round(n / 1e6)} Mo`;
+}
+
 interface Props {
   visible: boolean;
   cam: Ccapi | null;
+  timelapse: Timelapse | null;
+  timelapseRunning: boolean;
+  display: { smooth: boolean; histogram: boolean; level: boolean };
+  onToggleDisplay: (key: DisplayKey) => void;
   onClose: () => void;
   /** Appelé après chaque action réussie, pour rafraîchir l'écran principal et le journal. */
   onChanged: (detail: string) => void;
 }
 
-export function CameraPanel({ visible, cam, onClose, onChanged }: Props) {
+export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display, onToggleDisplay, onClose, onChanged }: Props) {
   const insets = useSafeAreaInsets();
   const [entries, setEntries] = useState<SettingEntry[]>([]);
   const [details, setDetails] = useState<DetailSetting[] | null>(null);
@@ -136,6 +155,25 @@ export function CameraPanel({ visible, cam, onClose, onChanged }: Props) {
   const [loading, setLoading] = useState(false);
   const [recording, setRecording] = useState(false);
   const [allStyles, setAllStyles] = useState(false);
+  const [card, setCard] = useState<CardStatus | null>(null);
+  const [functions, setFunctions] = useState<Partial<Record<'beep' | 'displayoff' | 'autopoweroff', SettingInfo>>>({});
+  const [author, setAuthor] = useState('');
+  const [copyright, setCopyright] = useState('');
+  const [tlInterval, setTlInterval] = useState(10);
+  const [tlCount, setTlCount] = useState(60);
+
+  const loadDevice = useCallback(async () => {
+    if (!cam) return;
+    setCard(await cam.cardStatus());
+    const f: Partial<Record<'beep' | 'displayoff' | 'autopoweroff', SettingInfo>> = {};
+    for (const name of ['beep', 'displayoff', 'autopoweroff'] as const) {
+      const info = await cam.functionSetting(name).catch(() => null);
+      if (info) f[name] = info;
+    }
+    setFunctions(f);
+    setAuthor(await cam.registeredName('author').catch(() => ''));
+    setCopyright(await cam.registeredName('copyright').catch(() => ''));
+  }, [cam]);
 
   const loadSimple = useCallback(async () => {
     if (!cam) return;
@@ -155,6 +193,7 @@ export function CameraPanel({ visible, cam, onClose, onChanged }: Props) {
     setDetails(null);
     loadSimple()
       .then(loadDetails)
+      .then(loadDevice)
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setLoading(false));
   };
@@ -175,12 +214,13 @@ export function CameraPanel({ visible, cam, onClose, onChanged }: Props) {
     return list.sort((a, b) => rank(a.path.split('/')[0]) - rank(b.path.split('/')[0]) || a.path.localeCompare(b.path));
   }, [entries, details, allStyles, currentStyle]);
 
-  const run = async (key: string, job: () => Promise<string>, reload: 'simple' | 'details' | 'both') => {
+  const run = async (key: string, job: () => Promise<string>, reload: 'simple' | 'details' | 'both' | 'none') => {
     if (pending) return;
     setPending(key);
     setError(null);
     try {
       onChanged(await job());
+      if (reload === 'none') return;
       if (reload !== 'details') await loadSimple();
       if (reload !== 'simple') await loadDetails();
     } catch (e) {
@@ -331,7 +371,17 @@ export function CameraPanel({ visible, cam, onClose, onChanged }: Props) {
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
-        <ScrollView contentContainerStyle={styles.content}>
+        <KeyboardAwareScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" bottomOffset={24}>
+          <Text style={styles.section}>Affichage</Text>
+          <Toggle label="Histogramme" on={display.histogram} onPress={() => onToggleDisplay('showHistogram')} />
+          <Toggle label="Niveau électronique" on={display.level} onPress={() => onToggleDisplay('showLevel')} />
+          <Toggle
+            label="Live view fluide (expérimental)"
+            hint="Flux continu du boîtier. Coupé automatiquement s'il se fige ou gêne les autres commandes."
+            on={display.smooth}
+            onPress={() => onToggleDisplay('smoothLiveView')}
+          />
+
           <Text style={styles.section}>Commandes</Text>
           <View style={styles.actions}>
             <Action
@@ -373,6 +423,89 @@ export function CameraPanel({ visible, cam, onClose, onChanged }: Props) {
             <Action label="Loin »" busy={pending === 'focus-far3'} onPress={() => focus('far', 3)} />
           </View>
           <Text style={styles.hint}>Touche le live view pour faire la mise au point à cet endroit.</Text>
+          <Text style={styles.hint}>Déclencheur</Text>
+          <View style={styles.actions}>
+            <Action
+              label="Mi-course (verrouiller)"
+              busy={pending === 'half'}
+              onPress={() =>
+                run(
+                  'half',
+                  async () => {
+                    await need().shutterButton('half_press', true);
+                    return 'Mise au point et exposition verrouillées (mi-course)';
+                  },
+                  'none',
+                )
+              }
+            />
+            <Action
+              label="Relâcher"
+              busy={pending === 'release'}
+              onPress={() =>
+                run(
+                  'release',
+                  async () => {
+                    await need().shutterButton('release', false);
+                    return 'Déclencheur relâché';
+                  },
+                  'none',
+                )
+              }
+            />
+          </View>
+
+          <Text style={styles.section}>Pose longue et time-lapse</Text>
+          <Text style={styles.hint}>Pose longue : boîtier en M, vitesse sur Bulb.</Text>
+          <View style={styles.actions}>
+            {[5, 10, 30, 60, 120].map((sec) => (
+              <Action
+                key={sec}
+                label={sec >= 60 ? `${sec / 60} min` : `${sec} s`}
+                busy={pending === `bulb${sec}`}
+                onPress={() =>
+                  run(
+                    `bulb${sec}`,
+                    async () => {
+                      await need().bulb(sec);
+                      return `Pose longue de ${sec} s terminée`;
+                    },
+                    'none',
+                  )
+                }
+              />
+            ))}
+          </View>
+          <Text style={styles.hint}>Time-lapse : intervalle</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
+            {[2, 5, 10, 30, 60, 300].map((v) => (
+              <Option key={v} label={v >= 60 ? `${v / 60} min` : `${v} s`} selected={tlInterval === v} busy={false} onPress={() => setTlInterval(v)} />
+            ))}
+          </ScrollView>
+          <Text style={styles.hint}>Nombre de photos</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
+            {[10, 30, 60, 120, 300, 0].map((v) => (
+              <Option key={v} label={v === 0 ? 'Illimité (1 h max)' : String(v)} selected={tlCount === v} busy={false} onPress={() => setTlCount(v)} />
+            ))}
+          </ScrollView>
+          <View style={styles.actions}>
+            <Action
+              label={timelapseRunning ? 'Arrêter le time-lapse' : 'Lancer le time-lapse'}
+              danger={timelapseRunning}
+              onPress={() =>
+                run(
+                  'tl',
+                  async () => {
+                    if (!timelapse) throw new Error("L'appareil n'est pas connecté.");
+                    return timelapse.current.running
+                      ? timelapse.stop()
+                      : timelapse.start({ intervalS: tlInterval, count: tlCount, maxMinutes: 60 });
+                  },
+                  'none',
+                )
+              }
+            />
+          </View>
 
           {loading && entries.length === 0 ? <ActivityIndicator color={colors.dim} style={styles.spinner} /> : null}
           {SECTIONS.map((sec) => {
@@ -401,9 +534,127 @@ export function CameraPanel({ visible, cam, onClose, onChanged }: Props) {
           <Text style={styles.hint}>
             Les réglages marqués « fixe » dépendent de la molette de mode du boîtier, qui ne se tourne pas à distance.
           </Text>
-        </ScrollView>
+
+          <Text style={styles.section}>Boîtier</Text>
+          {card ? (
+            <Text style={styles.info}>
+              {[
+                card.shotsLeft !== undefined ? `${card.shotsLeft} photos restantes` : null,
+                card.videoSecondsLeft !== undefined ? `${Math.floor(card.videoSecondsLeft / 60)} min de vidéo` : null,
+                card.freeBytes !== undefined ? `${formatBytes(card.freeBytes)} libres sur ${formatBytes(card.capacityBytes)}` : null,
+                card.temperature ? `température : ${card.temperature}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+          ) : null}
+          <View style={styles.actions}>
+            <Action
+              label="Mettre à l'heure du téléphone"
+              busy={pending === 'time'}
+              onPress={() => run('time', async () => `Boîtier mis à l'heure : ${await need().syncDateTime()}`, 'none')}
+            />
+          </View>
+          {(['beep', 'displayoff', 'autopoweroff'] as const).map((name) => {
+            const f = functions[name];
+            if (!f) return null;
+            return (
+              <View key={name} style={styles.field}>
+                <Text style={styles.fieldLabel}>{FUNCTION_LABELS[name]}</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
+                  {f.options.map((o) => (
+                    <Option
+                      key={o}
+                      label={o === 'disable' ? (name === 'beep' ? 'coupés' : 'jamais') : o === 'enable' ? 'activés' : o === 'disabletouch' ? 'sauf tactile' : o}
+                      selected={o === f.value}
+                      busy={pending === `${name}=${o}`}
+                      onPress={() =>
+                        void run(
+                          `${name}=${o}`,
+                          async () => {
+                            const applied = await need().setFunctionSetting(name, o);
+                            setFunctions((all) => ({ ...all, [name]: { ...f, value: applied } }));
+                            return `${FUNCTION_LABELS[name]} : ${applied}`;
+                          },
+                          'none',
+                        )
+                      }
+                    />
+                  ))}
+                </ScrollView>
+              </View>
+            );
+          })}
+          <NameField
+            label="Auteur (inscrit dans les photos)"
+            value={author}
+            onChange={setAuthor}
+            busy={pending === 'author'}
+            onSave={() =>
+              run(
+                'author',
+                async () => {
+                  await need().setRegisteredName('author', author.trim());
+                  return `Auteur : ${author.trim() || '(vide)'}`;
+                },
+                'none',
+              )
+            }
+          />
+          <NameField
+            label="Copyright (inscrit dans les photos)"
+            value={copyright}
+            onChange={setCopyright}
+            busy={pending === 'copyright'}
+            onSave={() =>
+              run(
+                'copyright',
+                async () => {
+                  await need().setRegisteredName('copyright', copyright.trim());
+                  return `Copyright : ${copyright.trim() || '(vide)'}`;
+                },
+                'none',
+              )
+            }
+          />
+        </KeyboardAwareScrollView>
       </View>
     </Modal>
+  );
+}
+
+function Toggle(props: { label: string; hint?: string; on: boolean; onPress: () => void }) {
+  return (
+    <Pressable style={styles.toggleRow} onPress={props.onPress}>
+      <View style={styles.toggleText}>
+        <Text style={styles.rowLabel}>{props.label}</Text>
+        {props.hint ? <Text style={styles.hint}>{props.hint}</Text> : null}
+      </View>
+      <View style={[styles.switch, props.on && styles.switchOn]}>
+        <View style={[styles.knob, props.on && styles.knobOn]} />
+      </View>
+    </Pressable>
+  );
+}
+
+function NameField(props: { label: string; value: string; onChange: (v: string) => void; onSave: () => void; busy: boolean }) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.fieldLabel}>{props.label}</Text>
+      <View style={styles.nameRow}>
+        <TextInput
+          style={styles.input}
+          value={props.value}
+          onChangeText={props.onChange}
+          placeholderTextColor={colors.dim}
+          placeholder="(vide)"
+          autoCorrect={false}
+        />
+        <Pressable style={styles.saveBtn} onPress={props.onSave}>
+          {props.busy ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.saveText}>OK</Text>}
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -471,4 +722,15 @@ const styles = StyleSheet.create({
   stepValue: { minWidth: 72, alignItems: 'center' },
   stepValueText: { color: colors.accent, fontSize: 18, fontWeight: '700' },
   stepRange: { color: colors.dim, fontSize: 11 },
+  info: { color: colors.text, fontSize: 14, marginBottom: 6 },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 10, gap: 12, borderBottomWidth: 1, borderBottomColor: colors.border },
+  toggleText: { flex: 1 },
+  switch: { width: 44, height: 26, borderRadius: 13, backgroundColor: colors.border, padding: 3 },
+  switchOn: { backgroundColor: colors.accent },
+  knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' },
+  knobOn: { transform: [{ translateX: 18 }] },
+  nameRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
+  input: { flex: 1, backgroundColor: colors.panel, color: colors.text, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 15, borderWidth: 1, borderColor: colors.border },
+  saveBtn: { backgroundColor: colors.accent, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 11 },
+  saveText: { color: '#fff', fontWeight: '700' },
 });

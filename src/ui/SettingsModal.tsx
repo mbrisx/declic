@@ -217,6 +217,44 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
             onChange={set('autoModel')}
           />
 
+          <Text style={styles.section}>Photos</Text>
+          <View style={styles.field}>
+            <Text style={styles.label}>Transfert automatique vers le téléphone</Text>
+            <View style={styles.segment}>
+              {(
+                [
+                  ['off', 'Désactivé'],
+                  ['display', 'Taille écran'],
+                  ['main', 'Original'],
+                ] as const
+              ).map(([value, label]) => (
+                <Pressable
+                  key={value}
+                  style={[styles.segmentItem, draft.autoTransfer === value && styles.segmentOn]}
+                  onPress={() => setDraft((d) => ({ ...d, autoTransfer: value }))}
+                >
+                  <Text style={[styles.segmentText, draft.autoTransfer === value && styles.segmentTextOn]}>{label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.hint}>
+              Chaque nouvelle photo est copiée dans l’album « Déclic ». Taille écran : rapide. Original : fichier complet, RAW
+              compris, plus lent en Wi-Fi.
+            </Text>
+          </View>
+          <Pressable
+            style={styles.toggleRow}
+            onPress={() => setDraft((d) => ({ ...d, smoothLiveView: d.smoothLiveView === '1' ? '0' : '1' }))}
+          >
+            <View style={styles.toggleText}>
+              <Text style={styles.label}>Live view fluide (expérimental)</Text>
+              <Text style={styles.hint}>Coupé automatiquement s’il se fige ou si le boîtier refuse les autres commandes.</Text>
+            </View>
+            <View style={[styles.switch, draft.smoothLiveView === '1' && styles.switchOn]}>
+              <View style={[styles.knob, draft.smoothLiveView === '1' && styles.knobOn]} />
+            </View>
+          </Pressable>
+
           <Text style={styles.section}>Mode auto</Text>
           <Field
             label="Intervalle entre deux analyses (s)"
@@ -247,6 +285,17 @@ const styles = StyleSheet.create({
   label: { color: colors.text, fontSize: 14, marginBottom: 6 },
   input: { backgroundColor: colors.panel, color: colors.text, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, borderWidth: 1, borderColor: colors.border },
   hint: { color: colors.dim, fontSize: 12, marginTop: 4 },
+  segment: { flexDirection: 'row', borderRadius: 10, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
+  segmentItem: { flex: 1, paddingVertical: 10, alignItems: 'center', backgroundColor: colors.panel },
+  segmentOn: { backgroundColor: colors.accent },
+  segmentText: { color: colors.text, fontSize: 14 },
+  segmentTextOn: { color: '#fff', fontWeight: '700' },
+  toggleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },
+  toggleText: { flex: 1 },
+  switch: { width: 44, height: 26, borderRadius: 13, backgroundColor: colors.border, padding: 3 },
+  switchOn: { backgroundColor: colors.accent },
+  knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff' },
+  knobOn: { transform: [{ translateX: 18 }] },
   picker: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.panel, borderRadius: 10, borderWidth: 1, borderColor: colors.border, paddingHorizontal: 12, paddingVertical: 10 },
   pickerText: { flex: 1 },
   pickerName: { color: colors.text, fontSize: 16 },

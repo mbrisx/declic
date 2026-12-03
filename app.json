@@ -33,6 +33,12 @@
           }
         }
       ]
-    ]
+    ],
+    "owner": "mbris",
+    "extra": {
+      "eas": {
+        "projectId": "c723aaeb-ee89-4390-b652-17e32fb54180"
+      }
+    }
   }
 }

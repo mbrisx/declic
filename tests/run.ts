@@ -890,6 +890,32 @@ const tests: [string, () => Promise<void>][] = [
     },
   ],
   [
+    'mise au point sur un point juste après une photo (boîtier occupé)',
+    async () => {
+      const mock = createMockCamera({ mode: 'm', busyAfterShotMs: 2000 });
+      const port = await mock.listen(0, '127.0.0.1');
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        await cam.startLiveView();
+        await cam.setAfPoint(0.5, 0.5);
+        await cam.shoot();
+        // Occupé 2 s : les nouvelles tentatives suffisent.
+        const pos = await cam.setAfPoint(0.3, 0.6);
+        assert.ok(pos.x > 0 && pos.y > 0);
+        await cam.shoot();
+        // Occupé plus longtemps que les tentatives : la position connue prend le relais.
+        mock.state.busyUntil = Date.now() + 20_000;
+        const t0 = Date.now();
+        const again = await cam.setAfPoint(0.3, 0.6);
+        assert.deepEqual(again, pos);
+        assert.ok(Date.now() - t0 < 8000);
+      } finally {
+        await mock.close();
+      }
+    },
+  ],
+  [
     'ping détecte un boîtier éteint',
     async () => {
       const mock = createMockCamera({ mode: 'av' });

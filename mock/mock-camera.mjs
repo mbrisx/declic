@@ -107,11 +107,12 @@ function validValue(setting, value) {
 
 /**
  * @param {{ mode?: 'm' | 'av', busyShots?: number, outOfFocus?: boolean, files?: string[],
- *            streamBlocksOthers?: boolean, streamFrames?: number }} [options]
+ *            streamBlocksOthers?: boolean, streamFrames?: number, busyAfterShotMs?: number }} [options]
  *   mode "av" rend la vitesse non modifiable ; busyShots fait répondre 503 "Device busy" aux N premiers
  *   déclenchements ; outOfFocus fait échouer tout déclenchement avec "Out of focus" ; files : contenu
  *   initial de la carte ; streamBlocksOthers : pendant le flux continu, les autres commandes répondent
- *   "Device busy" ; streamFrames : nombre d'images envoyées par le flux avant qu'il ne se fige.
+ *   "Device busy" ; streamFrames : nombre d'images envoyées par le flux avant qu'il ne se fige ;
+ *   busyAfterShotMs : après chaque photo, les informations du live view répondent "Device busy" pendant ce délai.
  */
 export function createMockCamera(options = {}) {
   const mode = options.mode ?? 'm';
@@ -259,6 +260,7 @@ export function createMockCamera(options = {}) {
           return json(503, { message: 'Out of focus' });
         }
         state.shots++;
+        if (options.busyAfterShotMs) state.busyUntil = Date.now() + options.busyAfterShotMs;
         const name = `IMG_${String(state.files.length + 1).padStart(4, '0')}.JPG`;
         state.files.push(name);
         state.added.push(`${base}/ccapi/ver100/contents/sd/100CANON/${name}`);
@@ -328,6 +330,7 @@ export function createMockCamera(options = {}) {
       }
       if (route === 'shooting/liveview/flipdetail') {
         if (!state.liveView) return json(503, { message: 'Live view not started' });
+        if (state.busyUntil && Date.now() < state.busyUntil) return json(503, { message: 'Device busy' });
         const size = 600;
         const info = Buffer.from(
           JSON.stringify({

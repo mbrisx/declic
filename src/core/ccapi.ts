@@ -289,6 +289,8 @@ export class Ccapi {
   private troubleListeners = new Set<(status: number, message: string) => void>();
   private chain: Promise<unknown> = Promise.resolve();
   private lastAdded: string | null = null;
+  /** Dernières informations du live view lues : la position de l'image change rarement. */
+  private lastInfo: { at: number; info: LiveViewInfo } | null = null;
 
   constructor(host: string, port = 8080, fetchImpl?: FetchLike, timeoutMs = 8000) {
     const clean = host.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
@@ -624,13 +626,14 @@ export class Ccapi {
   }
 
   /** Position de l'image live view et collimateurs AF, en pixels de la photo grande taille. */
-  async liveViewInfo(): Promise<LiveViewInfo> {
+  async liveViewInfo(retries = 2): Promise<LiveViewInfo> {
     const b64 = await this.request<string>('GET', `${this.path('shooting/liveview/flipdetail')}?kind=info`, {
       binary: true,
-      retries: 2,
+      retries,
     });
     const info = parseLiveViewInfo(base64ToBytes(b64));
     if (!info) throw new CcapiError('Informations du live view illisibles.');
+    this.lastInfo = { at: Date.now(), info };
     return info;
   }
 
@@ -643,7 +646,15 @@ export class Ccapi {
       throw new CcapiError("Ce boîtier n'annonce pas le placement du collimateur AF.");
     }
     if (!Number.isFinite(nx) || !Number.isFinite(ny)) throw new CcapiError('Point de mise au point invalide.');
-    const info = await this.liveViewInfo();
+    // Juste après une photo, le boîtier écrit sur la carte et répond "Device busy" pendant 1 à 3 s :
+    // on patiente plus longtemps, puis on se rabat sur la position d'image connue (elle ne change qu'avec le zoom).
+    let info: LiveViewInfo;
+    try {
+      info = await this.liveViewInfo(6);
+    } catch (e) {
+      if (!this.lastInfo || Date.now() - this.lastInfo.at > 10 * 60_000) throw e;
+      info = this.lastInfo.info;
+    }
     const cx = Math.min(1, Math.max(0, nx));
     const cy = Math.min(1, Math.max(0, ny));
     const x = Math.round(info.image.x + cx * info.image.width);

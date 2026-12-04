@@ -7,6 +7,7 @@ export interface MockCamera {
   state: {
     settings: Record<string, MockSetting>;
     liveView: boolean;
+    busyUntil?: number;
     recording: boolean;
     movieMode: boolean;
     afPoint: { x: number; y: number };
@@ -42,4 +43,5 @@ export function createMockCamera(options?: {
     files?: string[];
     streamBlocksOthers?: boolean;
     streamFrames?: number;
+    busyAfterShotMs?: number;
   }): MockCamera;

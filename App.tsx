@@ -19,6 +19,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import {
   KeyboardProvider,
   KeyboardStickyView,
@@ -69,6 +70,8 @@ interface Session {
   stopEvents: () => void;
 }
 
+/** Espace entre le clavier et la barre de saisie. */
+const KEYBOARD_GAP = 10;
 const EVENT_POLL_MS = 2000;
 
 const BATTERY: Record<string, string> = {
@@ -723,15 +726,11 @@ function Main() {
                   ? "Connexion…"
                   : "Se connecter"}
             </Text>
-            {conn === "on" &&
-            (status?.battery || card?.shotsLeft !== undefined) ? (
+            {conn === "on" && status?.battery ? (
               <Text style={styles.battery}>
                 {[
                   status?.battery
                     ? `batterie ${BATTERY[status.battery] ?? status.battery}`
-                    : null,
-                  card?.shotsLeft !== undefined
-                    ? `${card.shotsLeft} vues restantes`
                     : null,
                   card?.temperature && card.temperature !== "normal"
                     ? `température : ${card.temperature}`
@@ -745,12 +744,22 @@ function Main() {
         </Pressable>
         <View style={styles.headerLinks}>
           {conn === "on" ? (
-            <Pressable onPress={() => setGalleryOpen(true)} hitSlop={12}>
-              <Text style={styles.settingsLink}>Galerie</Text>
+            <Pressable
+              onPress={() => setGalleryOpen(true)}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Galerie"
+            >
+              <Ionicons name="images-outline" size={25} color={colors.dim} />
             </Pressable>
           ) : null}
-          <Pressable onPress={() => setSettingsOpen(true)} hitSlop={12}>
-            <Text style={styles.settingsLink}>Réglages</Text>
+          <Pressable
+            onPress={() => setSettingsOpen(true)}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel="Réglages"
+          >
+            <Ionicons name="settings-outline" size={25} color={colors.dim} />
           </Pressable>
         </View>
       </View>
@@ -898,7 +907,7 @@ function Main() {
       </ScrollView>
 
       <KeyboardStickyView
-        offset={{ closed: 0, opened: insets.bottom }}
+        offset={{ closed: 0, opened: insets.bottom - KEYBOARD_GAP }}
         style={styles.sticky}
       >
         <View
@@ -992,8 +1001,7 @@ const styles = StyleSheet.create({
   conn: { flexDirection: "row", alignItems: "center", gap: 8 },
   dot: { width: 10, height: 10, borderRadius: 5 },
   connText: { color: colors.text, fontSize: 15, fontWeight: "600" },
-  headerLinks: { flexDirection: "row", gap: 18 },
-  settingsLink: { color: colors.dim, fontSize: 15 },
+  headerLinks: { flexDirection: "row", alignItems: "center", gap: 22 },
   viewfinder: {
     width: "100%",
     aspectRatio: 3 / 2,

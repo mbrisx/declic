@@ -43,7 +43,8 @@
             "video"
           ]
         }
-      ]
+      ],
+      "expo-font"
     ],
     "owner": "mbris",
     "extra": {

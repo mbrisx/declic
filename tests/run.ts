@@ -140,6 +140,12 @@ const tests: [string, () => Promise<void>][] = [
         await assert.rejects(cam.setSetting('inconnu', 'x'), /Not Found/);
         await assert.rejects(cam.setSetting('afoperation', 'servo'), /Method Not Allowed/);
 
+        assert.equal(await cam.ping(), true);
+        const away = new Ccapi('127.0.0.1', 1);
+        const t0 = Date.now();
+        await assert.rejects(away.connect(), /Connexion au boîtier impossible|ne répond pas/);
+        assert.ok(Date.now() - t0 < 6000, 'échec rapide quand le boîtier est absent');
+
         // Toutes les fonctions dont l'app dépend figurent dans la table du M50 Mark II.
         for (const route of [
           'deviceinformation',
@@ -881,6 +887,20 @@ const tests: [string, () => Promise<void>][] = [
         await llm.close();
         await mock.close();
       }
+    },
+  ],
+  [
+    'ping détecte un boîtier éteint',
+    async () => {
+      const mock = createMockCamera({ mode: 'av' });
+      const port = await mock.listen(0, '127.0.0.1');
+      const cam = new Ccapi('127.0.0.1', port);
+      await cam.connect();
+      assert.equal(await cam.ping(), true);
+      await mock.close();
+      const t0 = Date.now();
+      assert.equal(await cam.ping(1500), false);
+      assert.ok(Date.now() - t0 < 2500);
     },
   ],
 ];

@@ -369,9 +369,22 @@ export class Ccapi {
     return this.routes.size === 0 || this.routes.has(suffix);
   }
 
+  /**
+   * Vérifie que le boîtier répond encore. Hors de la file d'attente : une commande longue (pose longue,
+   * téléchargement) ne doit pas faire croire à une déconnexion. Toute réponse HTTP, même 503, compte.
+   */
+  async ping(timeoutMs = 3000): Promise<boolean> {
+    try {
+      await this.raw('GET', this.path('devicestatus/battery'), undefined, timeoutMs);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** Lit la liste des fonctions du boîtier et choisit la version d'API de chaque route. */
   async connect(): Promise<{ routes: number }> {
-    const root = await this.request<Record<string, unknown>>('GET', '/ccapi', { retries: 1 });
+    const root = await this.request<Record<string, unknown>>('GET', '/ccapi', { retries: 1, timeoutMs: 4000 });
     this.routes.clear();
     this.writable.clear();
     const versions = Object.keys(root)

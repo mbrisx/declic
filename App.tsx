@@ -30,7 +30,12 @@ import {
 
 import { Agent, type AgentEvent } from "./src/core/agent";
 import { Autopilot, type AutoState } from "./src/core/autopilot";
-import { Ccapi, type CameraStatus, type CardStatus } from "./src/core/ccapi";
+import {
+  Ccapi,
+  CcapiError,
+  type CameraStatus,
+  type CardStatus,
+} from "./src/core/ccapi";
 import { LiveView } from "./src/core/liveview";
 import { Timelapse, type TimelapseState } from "./src/core/timelapse";
 import { saveToPhone } from "./src/phone/save";
@@ -324,6 +329,9 @@ function Main() {
   const [busy, setBusy] = useState(false);
   const nextId = useRef(1);
   const autoRunning = useRef(false);
+  const connRef = useRef<Conn>("off");
+  const checking = useRef(false);
+  const onLost = useRef<() => void>(() => undefined);
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const push = useCallback((kind: LogKind, text: string) => {
@@ -392,6 +400,7 @@ function Main() {
         return;
       }
       disconnect();
+      connRef.current = "connecting";
       setConn("connecting");
       try {
         const cam = new Ccapi(
@@ -473,13 +482,21 @@ function Main() {
         });
         let polling = true;
         const pollLoop = async () => {
+          let unreachable = 0;
           while (polling) {
             await new Promise((r) => setTimeout(r, EVENT_POLL_MS));
             if (!polling || AppState.currentState !== "active") continue;
             try {
               await cam.pollEvents();
-            } catch {
-              // boîtier momentanément indisponible : on réessaie au prochain tour
+              unreachable = 0;
+            } catch (e) {
+              // Un 503 veut dire que le boîtier répond : seules les erreurs réseau comptent.
+              const network = e instanceof CcapiError && e.status === undefined;
+              unreachable = network ? unreachable + 1 : 0;
+              if (unreachable >= 3) {
+                unreachable = 0;
+                onLost.current();
+              }
             }
           }
         };
@@ -531,15 +548,48 @@ function Main() {
   }, []);
 
   useEffect(() => {
+    connRef.current = conn;
+  }, [conn]);
+
+  /** Vérifie que le boîtier répond encore ; sinon tente une reconnexion. */
+  const checkConnection = useCallback(async () => {
+    const s = sessionRef.current;
+    if (!s || checking.current) return;
+    checking.current = true;
+    try {
+      if (await s.cam.ping()) return;
+      if (sessionRef.current !== s) return;
+      push("error", "L’appareil ne répond plus. Reconnexion…");
+      await connect(settingsRef.current);
+    } finally {
+      checking.current = false;
+    }
+  }, [connect, push]);
+
+  useEffect(() => {
+    onLost.current = () => void checkConnection();
+  }, [checkConnection]);
+
+  useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       const s = sessionRef.current;
-      if (!s) return;
-      if (state === "active") void s.live.start().catch(() => undefined);
-      else if (!s.auto.current.running && !s.timelapse.current.running)
+      if (state === "active") {
+        // Retour dans l'app : le boîtier a pu s'éteindre ou le Wi-Fi changer entre-temps.
+        if (s) {
+          void s.live.start().catch(() => undefined);
+          void checkConnection();
+        } else if (
+          connRef.current === "off" &&
+          settingsRef.current.cameraHost.trim()
+        ) {
+          void connect(settingsRef.current);
+        }
+      } else if (s && !s.auto.current.running && !s.timelapse.current.running) {
         s.live.stop();
+      }
     });
     return () => sub.remove();
-  }, []);
+  }, [checkConnection, connect]);
 
   /** Applique les options d'affichage à la session en cours (flux continu, niveau). */
   const applyDisplay = useCallback((next: AppSettings, prev: AppSettings) => {

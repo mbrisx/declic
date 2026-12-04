@@ -45,6 +45,7 @@ Docs: https://docs.expo.dev/eas/index.md
 Problème déjà rencontré sur Beitly puis sur Déclic : sur Android, les apps Expo sont edge-to-edge, la fenêtre ne se redimensionne plus quand le clavier s'ouvre, et le `KeyboardAvoidingView` de React Native laisse le champ de saisie sous le clavier.
 
 - Utiliser `react-native-keyboard-controller` (installé avec `npx expo install`, avec `react-native-reanimated` et `react-native-worklets`) : `KeyboardProvider` à la racine, son `KeyboardAvoidingView` (`behavior="padding"`) autour des écrans avec une zone de saisie en bas, et `KeyboardAwareScrollView` pour les formulaires.
+- Si l'écran contient des blocs de hauteur fixe (live view, image, barre), le `KeyboardAvoidingView` ne suffit pas : quand l'espace restant est plus petit que ces blocs, le champ déborde sous le clavier. Mettre alors la barre de saisie dans un `KeyboardStickyView` (`offset={{ closed: 0, opened: insets.bottom }}`, fond opaque) : elle suit le clavier quelle que soit la mise en page.
 - Ne pas combiner avec `softwareKeyboardLayoutMode: "pan"`.
 - Le module ne tourne pas dans Expo Go : tester sur un build (APK EAS ou development build).
 - Avant de livrer un écran avec un champ texte, vérifier qu'il reste visible clavier ouvert, en bas d'écran comme dans les modales.

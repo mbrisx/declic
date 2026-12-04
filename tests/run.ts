@@ -752,7 +752,7 @@ const tests: [string, () => Promise<void>][] = [
       try {
         const cam = new Ccapi('127.0.0.1', port);
         await cam.connect();
-        const agent = new Agent(llm.config, { cam, live: new LiveView(cam), auto: noAuto });
+        const agent = new Agent(llm.config, { cam, live: new LiveView(cam), auto: noAuto }, () => 2);
         assert.equal(await agent.send('Regarde trois fois'), 'Vu.');
 
         // Pendant la commande, chaque requête prolonge exactement la précédente (sinon : signature invalide).
@@ -774,6 +774,34 @@ const tests: [string, () => Promise<void>][] = [
         const next = llm.received[4].body.messages;
         assert.equal(imagesIn(next), 2);
         assert.ok(!JSON.stringify(next).includes('"thinking"'), 'réflexions précédentes retirées');
+      } finally {
+        await llm.close();
+        await mock.close();
+      }
+    },
+  ],
+  [
+    'agent : images retirées remplacées par une note qui dit comment les revoir',
+    async () => {
+      const mock = createMockCamera({ files: ['IMG_0001.JPG', 'IMG_0002.JPG'] });
+      const port = await mock.listen(0, '127.0.0.1');
+      const llm = await fakeLlm([
+        turn(use('a', 'view_photo', { name: 'IMG_0001.JPG' })),
+        turn(use('b', 'look_live_view')),
+        turn({ type: 'text', text: 'Vu.' }),
+        turn({ type: 'text', text: 'OK.' }),
+      ]);
+      try {
+        const cam = new Ccapi('127.0.0.1', port);
+        await cam.connect();
+        const agent = new Agent(llm.config, { cam, live: new LiveView(cam), auto: noAuto }, () => 1);
+        await agent.send('Compare la photo 1 et la scène');
+        await agent.send('Et la photo 1, elle était nette ?');
+        const msgs = llm.received[3].body.messages;
+        assert.equal(imagesIn(msgs), 1, 'une seule image gardée');
+        const text = JSON.stringify(msgs);
+        assert.ok(text.includes('photo IMG_0001.JPG de la carte. Rappelle view_photo'), 'note précise');
+        assert.match(JSON.stringify(llm.received[0].body.system), /Ne décris jamais de mémoire/);
       } finally {
         await llm.close();
         await mock.close();

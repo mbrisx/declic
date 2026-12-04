@@ -465,6 +465,7 @@ function Main() {
             onAction: onAgentAction,
             saveToPhone: (path, size) => saveToPhone(cam, path, size),
           },
+          () => Number(settingsRef.current.imagesKept),
         );
 
         // Événements du boîtier : nouvelles photos (galerie, transfert automatique), réglages changés sur l'appareil.

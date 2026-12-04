@@ -217,6 +217,25 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
             onChange={set('autoModel')}
           />
 
+          <View style={styles.field}>
+            <Text style={styles.label}>Images gardées en mémoire par l’IA</Text>
+            <View style={styles.segment}>
+              {['2', '4', '6', '10', '20'].map((value) => (
+                <Pressable
+                  key={value}
+                  style={[styles.segmentItem, draft.imagesKept === value && styles.segmentOn]}
+                  onPress={() => setDraft((d) => ({ ...d, imagesKept: value }))}
+                >
+                  <Text style={[styles.segmentText, draft.imagesKept === value && styles.segmentTextOn]}>{value}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <Text style={styles.hint}>
+              Photos et vues du live view que l’IA peut encore regarder à la commande suivante. Au-delà, elle les
+              rouvre au besoin. Plus d’images : meilleure mémoire, mais plus de tokens à chaque commande.
+            </Text>
+          </View>
+
           <Text style={styles.section}>Photos</Text>
           <View style={styles.field}>
             <Text style={styles.label}>Transfert automatique vers le téléphone</Text>

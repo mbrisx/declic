@@ -88,6 +88,7 @@ npm run typecheck
 - Sur le M50 Mark II, le mode AF (One-Shot ou Servo) se lit mais ne se change pas à distance.
 - La pose longue exige le mode M et la vitesse sur Bulb. Le time-lapse s'arrête après 3 erreurs consécutives ou à la durée maximale.
 - Les fichiers RAW copiés sur le téléphone ne s'affichent pas dans toutes les galeries Android.
+- L'IA garde en mémoire les dernières images (6 par défaut, réglable dans Réglages). Les plus anciennes sont remplacées par une note qui lui dit comment les rouvrir, pour qu'elle ne les décrive pas de mémoire.
 - L'IA ne peut pas supprimer de photos ni formater la carte. La suppression se fait depuis la galerie, avec confirmation.
 - Si un compte est défini dans le menu Camera Control API du boîtier, la CCAPI exige une authentification que l'app ne gère pas.
 

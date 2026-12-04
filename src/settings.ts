@@ -15,6 +15,8 @@ export interface AppSettings {
   smoothLiveView: '0' | '1';
   showHistogram: '0' | '1';
   showLevel: '0' | '1';
+  /** Nombre de photos et vues du live view que l'IA garde en mémoire d'une commande à l'autre. */
+  imagesKept: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   smoothLiveView: '0',
   showHistogram: '0',
   showLevel: '0',
+  imagesKept: '6',
 };
 
 const KEY = 'declic.settings.v1';

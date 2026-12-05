@@ -1,4 +1,5 @@
 import type { FetchLike } from './ccapi';
+import { t } from '../i18n';
 
 export type ContentBlock =
   | { type: 'text'; text: string }
@@ -75,7 +76,7 @@ export const image = (base64: string): ContentBlock => ({
 
 /** Appel direct à l'API Messages d'Anthropic depuis le téléphone. */
 export async function callClaude(cfg: LlmConfig, req: LlmRequest): Promise<LlmResponse> {
-  if (!cfg.apiKey) throw new LlmError("Clé API manquante : ajoute-la dans les réglages de l'app.");
+  if (!cfg.apiKey) throw new LlmError(t('Clé API manquante : ajoute-la dans les réglages de l\'app.'));
   const doFetch: FetchLike = cfg.fetchImpl ?? ((input, init) => fetch(input, init));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 60000);
@@ -106,7 +107,7 @@ export async function callClaude(cfg: LlmConfig, req: LlmRequest): Promise<LlmRe
       signal: ctrl.signal,
     });
   } catch {
-    throw new LlmError("L'IA est injoignable : le téléphone a-t-il Internet en plus du Wi-Fi de l'appareil ?");
+    throw new LlmError(t('L\'IA est injoignable : le téléphone a-t-il Internet en plus du Wi-Fi de l\'appareil ?'));
   } finally {
     clearTimeout(timer);
   }
@@ -125,7 +126,7 @@ export async function callClaude(cfg: LlmConfig, req: LlmRequest): Promise<LlmRe
 
 /** Modèles disponibles pour cette clé API, les plus récents d'abord. */
 export async function listModels(cfg: { apiKey: string; baseUrl?: string; fetchImpl?: FetchLike }): Promise<ModelInfo[]> {
-  if (!cfg.apiKey) throw new LlmError("Saisis d'abord la clé API.");
+  if (!cfg.apiKey) throw new LlmError(t('Saisis d\'abord la clé API.'));
   const doFetch: FetchLike = cfg.fetchImpl ?? ((input, init) => fetch(input, init));
   const out: ModelInfo[] = [];
   let after: string | undefined;
@@ -137,7 +138,7 @@ export async function listModels(cfg: { apiKey: string; baseUrl?: string; fetchI
         { headers: { 'x-api-key': cfg.apiKey, 'anthropic-version': '2023-06-01' } },
       );
     } catch {
-      throw new LlmError("Liste des modèles injoignable : le téléphone a-t-il Internet ?");
+      throw new LlmError(t('Liste des modèles injoignable : le téléphone a-t-il Internet ?'));
     }
     if (!res.ok) {
       let message = `HTTP ${res.status}`;
@@ -147,7 +148,7 @@ export async function listModels(cfg: { apiKey: string; baseUrl?: string; fetchI
       } catch {
         // corps non JSON
       }
-      throw new LlmError(`Liste des modèles : ${message}`, res.status);
+      throw new LlmError(t('Liste des modèles : {0}', message), res.status);
     }
     const j = (await res.json()) as { data?: ModelInfo[]; has_more?: boolean; last_id?: string };
     out.push(...(j.data ?? []).filter((m) => !m.lifecycle || m.lifecycle === 'active'));

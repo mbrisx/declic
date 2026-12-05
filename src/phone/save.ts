@@ -2,6 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import { Album, Asset, requestPermissionsAsync } from 'expo-media-library';
 
 import type { Ccapi } from '../core/ccapi';
+import { t } from '../i18n';
 
 export type TransferSize = 'display' | 'main';
 
@@ -10,7 +11,7 @@ let albumCache: Album | null = null;
 
 async function ensurePermission(): Promise<void> {
   const { granted } = await requestPermissionsAsync(true, ['photo', 'video']);
-  if (!granted) throw new Error("Accès à la galerie du téléphone refusé : autorise-le dans les réglages Android de l'app.");
+  if (!granted) throw new Error(t('Accès à la galerie du téléphone refusé : autorise-le dans les réglages Android de l\'app.'));
 }
 
 /**

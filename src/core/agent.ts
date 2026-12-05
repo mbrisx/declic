@@ -1,5 +1,6 @@
 import { callClaude, type ContentBlock, type LlmConfig, type Message } from './llm';
 import { executeTool, TOOLS, type ToolContext } from './tools';
+import { t } from '../i18n';
 
 const SYSTEM = `Tu pilotes un appareil photo Canon EOS M50 Mark II à distance, depuis le téléphone de l'utilisateur, via les outils fournis.
 
@@ -140,7 +141,7 @@ export class Agent {
   }
 
   async send(text: string, onEvent?: (e: AgentEvent) => void): Promise<string> {
-    if (this.busy) throw new Error('Une commande est déjà en cours.');
+    if (this.busy) throw new Error(t('Une commande est déjà en cours.'));
     this.busy = true;
     const before = this.history;
     try {
@@ -177,8 +178,8 @@ export class Agent {
         this.history.push({ role: 'user', content: results });
       }
       // Trop d'étapes : on clôt le tour proprement pour garder un historique valide.
-      this.history.push({ role: 'assistant', content: "J'ai atteint la limite d'étapes pour cette commande." });
-      return "J'ai atteint la limite d'étapes pour cette commande. Reformule en plus court.";
+      this.history.push({ role: 'assistant', content: t('J\'ai atteint la limite d\'étapes pour cette commande.') });
+      return t('J\'ai atteint la limite d\'étapes pour cette commande. Reformule en plus court.');
     } catch (e) {
       // Un tour interrompu laisserait un appel d'outil sans résultat : on revient à l'état précédent.
       this.history = before;

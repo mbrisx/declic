@@ -3,6 +3,7 @@ import type { Ccapi, SettingInfo } from './ccapi';
 import type { LiveView } from './liveview';
 import { callClaude, image, type ContentBlock, type LlmConfig, type ToolDef } from './llm';
 import type { AutoController } from './tools';
+import { t } from '../i18n';
 
 export interface AutoState {
   running: boolean;
@@ -93,17 +94,17 @@ export class Autopilot implements AutoController {
     const intervalS = Math.min(60, Math.max(1, opts.intervalS ?? d.intervalS));
     const maxShots = Math.min(100, Math.max(1, Math.round(opts.maxShots ?? d.maxShots)));
     const id = ++this.runId;
-    this.update({ running: true, instruction, shots: 0, maxShots, ticks: 0, note: 'Démarrage' });
+    this.update({ running: true, instruction, shots: 0, maxShots, ticks: 0, note: t('Démarrage') });
     void this.run(id, instruction, intervalS, maxShots, d.maxMinutes);
-    return `Mode auto lancé : une image analysée toutes les ${intervalS} s, arrêt après ${maxShots} photos ou ${d.maxMinutes} min.`;
+    return t('Mode auto lancé : une image analysée toutes les {0} s, arrêt après {1} photos ou {2} min.', intervalS, maxShots, d.maxMinutes);
   }
 
   stop(): string {
-    if (!this.state.running) return "Le mode auto n'était pas actif.";
+    if (!this.state.running) return t('Le mode auto n\'était pas actif.');
     this.runId++;
     const shots = this.state.shots;
-    this.update({ running: false, note: 'Arrêté' });
-    return `Mode auto arrêté après ${shots} photo(s).`;
+    this.update({ running: false, note: t('Arrêté') });
+    return t('Mode auto arrêté après {0} photo(s).', shots);
   }
 
   private end(id: number, note: string): void {
@@ -122,7 +123,7 @@ export class Autopilot implements AutoController {
     const alive = () => id === this.runId;
 
     while (alive()) {
-      if (Date.now() - startedAt > maxMinutes * 60000) return this.end(id, `Arrêt : durée maximale atteinte (${maxMinutes} min)`);
+      if (Date.now() - startedAt > maxMinutes * 60000) return this.end(id, t('Arrêt : durée maximale atteinte ({0} min)', maxMinutes));
       const tickStart = Date.now();
       try {
         if (settingsStale) {
@@ -163,7 +164,7 @@ ${journal.length > 0 ? journal.join('\n') : '(vide)'}`;
           (b): b is Extract<ContentBlock, { type: 'tool_use' }> => b.type === 'tool_use',
         );
         const reason = String(call?.input?.reason ?? '').slice(0, 140);
-        let note = `Attente : ${reason || 'rien à faire'}`;
+        let note = `Attente : ${reason || t('rien à faire')}`;
         if (call?.name === 'shoot') {
           const sinceShot = Date.now() - lastShotAt;
           if (sinceShot < SHOT_COOLDOWN_MS) await sleep(SHOT_COOLDOWN_MS - sinceShot);
@@ -175,19 +176,19 @@ ${journal.length > 0 ? journal.join('\n') : '(vide)'}`;
           this.update({ shots });
           this.onAction?.('shot', note);
           if (shots >= maxShots) {
-            return this.end(id, `Terminé : ${shots} photos prises`);
+            return this.end(id, t('Terminé : {0} photos prises', shots));
           }
         } else if (call?.name === 'adjust') {
           try {
             const applied = await this.cam.setSetting(String(call.input.name ?? ''), String(call.input.value ?? ''));
-            note = `Réglage ${String(call.input.name)} = ${applied} : ${reason}`;
+            note = t('Réglage {0} = {1} : {2}', String(call.input.name), applied, reason);
             this.onAction?.('setting', note);
           } catch (e) {
-            note = `Réglage refusé : ${e instanceof Error ? e.message : String(e)}`.slice(0, 200);
+            note = t('Réglage refusé : {0}', e instanceof Error ? e.message : String(e)).slice(0, 200);
           }
           settingsStale = true;
         } else if (call?.name === 'finish') {
-          return this.end(id, `Terminé : ${reason}`);
+          return this.end(id, t('Terminé : {0}', reason));
         }
         journal.push(`t=${elapsed}s ${note}`);
         if (journal.length > 6) journal.shift();
@@ -196,7 +197,7 @@ ${journal.length > 0 ? journal.join('\n') : '(vide)'}`;
         if (!alive()) return;
         errors++;
         const message = e instanceof Error ? e.message : String(e);
-        if (errors >= MAX_CONSECUTIVE_ERRORS) return this.end(id, `Arrêt après erreurs répétées : ${message}`);
+        if (errors >= MAX_CONSECUTIVE_ERRORS) return this.end(id, t('Arrêt après erreurs répétées : {0}', message));
         this.update({ note: `Erreur (${errors}) : ${message}` });
       }
       const wait = intervalS * 1000 - (Date.now() - tickStart);

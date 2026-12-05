@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { CardFile, Ccapi } from '../core/ccapi';
 import { colors } from './theme';
+import { t } from '../i18n';
 
 type Size = 'display' | 'main';
 
@@ -134,19 +135,19 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
         await saveToPhone(f.path, size);
         ok++;
       } catch (e) {
-        onLog('error', `${f.name} : ${e instanceof Error ? e.message : String(e)}`);
+        onLog('error', t('{0} : {1}', f.name, e instanceof Error ? e.message : String(e)));
       }
     }
     setBusy(null);
-    if (ok > 0) onLog('action', `${ok} fichier(s) copié(s) dans l'album Déclic du téléphone`);
+    if (ok > 0) onLog('action', t('{0} fichier(s) copié(s) dans l\'album Déclic du téléphone', ok));
     setSelected(new Set());
   };
 
   const remove = (f: CardFile) => {
-    Alert.alert('Supprimer de la carte ?', `${f.name} sera effacé de la carte de l'appareil. Cette action est définitive.`, [
-      { text: 'Annuler', style: 'cancel' },
+    Alert.alert(t('Supprimer de la carte ?'), t('{0} sera effacé de la carte de l\'appareil. Cette action est définitive.', f.name), [
+      { text: t('Annuler'), style: 'cancel' },
       {
-        text: 'Supprimer',
+        text: t('Supprimer'),
         style: 'destructive',
         onPress: () =>
           void (async () => {
@@ -154,7 +155,7 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
             setBusy('delete');
             try {
               await cam.deleteContent(f.path);
-              onLog('action', `${f.name} supprimé de la carte`);
+              onLog('action', t('{0} supprimé de la carte', f.name));
               setViewer(null);
               setFiles((list) => list.filter((x) => x.path !== f.path));
             } catch (e) {
@@ -198,20 +199,20 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
           {selecting ? (
             <>
               <Pressable onPress={() => setSelected(new Set())} hitSlop={10}>
-                <Text style={styles.link}>Annuler</Text>
+                <Text style={styles.link}>{t('Annuler')}</Text>
               </Pressable>
-              <Text style={styles.title}>{selected.size} sélectionné(s)</Text>
+              <Text style={styles.title}>{selected.size} {t('sélectionné(s)')}</Text>
               <View />
             </>
           ) : (
             <>
-              <Text style={styles.title}>Carte de l’appareil</Text>
+              <Text style={styles.title}>{t('Carte de l’appareil')}</Text>
               <View style={styles.headerActions}>
                 <Pressable onPress={() => void load()} hitSlop={10}>
-                  <Text style={styles.link}>Actualiser</Text>
+                  <Text style={styles.link}>{t('Actualiser')}</Text>
                 </Pressable>
                 <Pressable onPress={close} hitSlop={10}>
-                  <Text style={styles.link}>Fermer</Text>
+                  <Text style={styles.link}>{t('Fermer')}</Text>
                 </Pressable>
               </View>
             </>
@@ -219,7 +220,7 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
         {loading && files.length === 0 ? <ActivityIndicator color={colors.dim} style={styles.spinner} /> : null}
-        {!loading && files.length === 0 && !error ? <Text style={styles.empty}>Aucune photo sur la carte.</Text> : null}
+        {!loading && files.length === 0 && !error ? <Text style={styles.empty}>{t('Aucune photo sur la carte.')}</Text> : null}
 
         <FlatList
           data={files}
@@ -243,7 +244,7 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
                   <Text style={styles.tileName}>{item.name}</Text>
                 )}
                 {item.kind !== 'jpeg' ? (
-                  <Text style={styles.badge}>{item.kind === 'raw' ? 'RAW' : item.kind === 'video' ? 'VIDÉO' : '?'}</Text>
+                  <Text style={styles.badge}>{item.kind === 'raw' ? 'RAW' : item.kind === 'video' ? t('VIDÉO') : '?'}</Text>
                 ) : null}
                 {isSel ? <Text style={styles.check}>✓</Text> : null}
               </Pressable>
@@ -251,13 +252,13 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
           }}
         />
         {!selecting && files.length > 0 ? (
-          <Text style={styles.hint}>Appui long pour sélectionner plusieurs fichiers.</Text>
+          <Text style={styles.hint}>{t('Appui long pour sélectionner plusieurs fichiers.')}</Text>
         ) : null}
 
         {selecting ? (
           <View style={styles.bottomBar}>
-            <Action label="Copier (taille écran)" busy={busy === 'download'} onPress={() => void download(chosen, 'display')} />
-            <Action label="Copier (original)" busy={busy === 'download'} onPress={() => void download(chosen, 'main')} />
+            <Action label={t('Copier (taille écran)')} busy={busy === 'download'} onPress={() => void download(chosen, 'display')} />
+            <Action label={t('Copier (original)')} busy={busy === 'download'} onPress={() => void download(chosen, 'main')} />
           </View>
         ) : null}
 
@@ -268,13 +269,13 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
                 {viewer.name}
               </Text>
               <Pressable onPress={() => setViewer(null)} hitSlop={10}>
-                <Text style={styles.link}>Retour</Text>
+                <Text style={styles.link}>{t('Retour')}</Text>
               </Pressable>
             </View>
             <View style={styles.viewerImage}>
               {viewer.kind !== 'jpeg' ? (
                 <Text style={styles.empty}>
-                  {viewer.kind === 'raw' ? 'Fichier RAW : aperçu non disponible.' : 'Vidéo : aperçu non disponible.'}
+                  {viewer.kind === 'raw' ? t('Fichier RAW : aperçu non disponible.') : t('Vidéo : aperçu non disponible.')}
                 </Text>
               ) : viewerImage ? (
                 <Image source={{ uri: `data:image/jpeg;base64,${viewerImage}` }} style={StyleSheet.absoluteFill} resizeMode="contain" />
@@ -284,24 +285,24 @@ export function Gallery({ visible, cam, refreshKey, onClose, saveToPhone, onLog 
             </View>
             <View style={styles.viewerActions}>
               {viewer.kind === 'jpeg' ? (
-                <Action label="Copier (taille écran)" busy={busy === 'download'} onPress={() => void download([viewer], 'display')} />
+                <Action label={t('Copier (taille écran)')} busy={busy === 'download'} onPress={() => void download([viewer], 'display')} />
               ) : null}
-              <Action label="Copier (original)" busy={busy === 'download'} onPress={() => void download([viewer], 'main')} />
+              <Action label={t('Copier (original)')} busy={busy === 'download'} onPress={() => void download([viewer], 'main')} />
             </View>
             <View style={styles.viewerActions}>
               {['1', '2', '3', '4', '5'].map((n) => (
-                <Pressable key={n} style={styles.star} onPress={() => void modify(viewer, 'rating', n, `${n} étoile(s)`)}>
+                <Pressable key={n} style={styles.star} onPress={() => void modify(viewer, 'rating', n, t('{0} étoile(s)', n))}>
                   <Text style={styles.starText}>{'★'.repeat(Number(n))}</Text>
                 </Pressable>
               ))}
-              <Pressable style={styles.star} onPress={() => void modify(viewer, 'rating', 'off', 'note retirée')}>
+              <Pressable style={styles.star} onPress={() => void modify(viewer, 'rating', 'off', t('note retirée'))}>
                 <Text style={styles.starText}>✕</Text>
               </Pressable>
             </View>
             <View style={styles.viewerActions}>
-              <Action label="Protéger" busy={busy === 'protect'} onPress={() => void modify(viewer, 'protect', 'enable', 'protégé')} />
-              <Action label="Ôter la protection" onPress={() => void modify(viewer, 'protect', 'disable', 'protection retirée')} />
-              <Action label="Supprimer" danger busy={busy === 'delete'} onPress={() => remove(viewer)} />
+              <Action label={t('Protéger')} busy={busy === 'protect'} onPress={() => void modify(viewer, 'protect', 'enable', t('protégé'))} />
+              <Action label={t('Ôter la protection')} onPress={() => void modify(viewer, 'protect', 'disable', t('protection retirée'))} />
+              <Action label={t('Supprimer')} danger busy={busy === 'delete'} onPress={() => remove(viewer)} />
             </View>
           </View>
         ) : null}

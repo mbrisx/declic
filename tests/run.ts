@@ -13,6 +13,9 @@ import { extractJpeg, LiveView, type LiveStatus } from '../src/core/liveview';
 import { Timelapse, type TimelapseState } from '../src/core/timelapse';
 import { listModels, type ContentBlock, type LlmResponse } from '../src/core/llm';
 import { executeTool, type AutoController } from '../src/core/tools';
+import { setLanguage, t } from '../src/i18n';
+import { en } from '../src/i18n/en';
+import { readdirSync, readFileSync } from 'node:fs';
 
 interface Recorded {
   headers: Record<string, string | string[] | undefined>;
@@ -941,6 +944,31 @@ const tests: [string, () => Promise<void>][] = [
       } finally {
         await mock.close();
       }
+    },
+  ],
+  [
+    'traductions : chaque texte de l’interface a sa version anglaise',
+    async () => {
+      const files = ['App.tsx', ...['src/ui', 'src/core', 'src/phone'].flatMap((d) => readdirSync(d).map((f) => `${d}/${f}`))].filter((f) => /\.tsx?$/.test(f));
+      const missing: string[] = [];
+      for (const f of files) {
+        const code = readFileSync(f, 'utf8');
+        for (const m of code.matchAll(/\bt\((?:'((?:[^'\\]|\\.)*)'|"([^"]*)")/g)) {
+          const key = (m[1] ?? m[2]).replace(/\\'/g, "'").replace(/\\n/g, '\n');
+          if (!(key in en)) missing.push(`${f}: ${key}`);
+        }
+      }
+      assert.deepEqual(missing, []);
+      setLanguage('en-US');
+      try {
+        assert.equal(t('Réglages'), 'Settings');
+        assert.equal(t('{0} photos restantes', 12), '12 shots left');
+        assert.equal(t('texte sans traduction'), 'texte sans traduction');
+        await assert.rejects(new Ccapi('127.0.0.1', 1).connect(), /Cannot connect to the camera|not responding/);
+      } finally {
+        setLanguage('fr');
+      }
+      assert.equal(t('Réglages'), 'Réglages');
     },
   ],
   [

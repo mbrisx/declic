@@ -20,7 +20,7 @@ Say what you want, for example *"focus on the cat with a nice bokeh"*. The AI lo
 
 The phone talks directly to the camera (Canon Camera Control API, HTTP) and to the Anthropic API. No server in between.
 
-> The interface is currently in French only.
+The interface follows the phone's language: French, or English for any other language.
 
 ## Requirements
 

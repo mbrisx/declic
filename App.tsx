@@ -52,6 +52,7 @@ import { Gallery } from "./src/ui/Gallery";
 import { Overlays } from "./src/ui/Overlays";
 import { SettingsModal } from "./src/ui/SettingsModal";
 import { colors } from "./src/ui/theme";
+import { t } from './src/i18n';
 
 type LogKind = "user" | "ai" | "action" | "error" | "info";
 interface LogLine {
@@ -75,73 +76,73 @@ const KEYBOARD_GAP = 10;
 const EVENT_POLL_MS = 2000;
 
 const BATTERY: Record<string, string> = {
-  full: "pleine",
-  high: "haute",
-  half: "à moitié",
-  quarter: "faible",
-  low: "très faible",
+  full: t('pleine'),
+  high: t('haute'),
+  half: t('à moitié'),
+  quarter: t('faible'),
+  low: t('très faible'),
 };
 
 const SUGGESTIONS = [
-  "Prends une photo",
-  "Regarde la scène et corrige l'exposition",
-  "Déclenche dès que quelqu’un sourit, 5 photos max",
+  t('Prends une photo'),
+  t('Regarde la scène et corrige l\'exposition'),
+  t('Déclenche dès que quelqu’un sourit, 5 photos max'),
 ];
 
 function describeTool(e: AgentEvent): string {
-  if (e.type === "tool_error") return `Échec : ${e.message}`;
+  if (e.type === "tool_error") return t('Échec : {0}', e.message);
   const i = e.input ?? {};
   switch (e.name) {
     case "get_camera_status":
-      return "Lecture de l'état du boîtier";
+      return t('Lecture de l\'état du boîtier');
     case "set_setting":
-      return `Réglage ${String(i.name)} → ${String(i.value)}`;
+      return t('Réglage {0} → {1}', String(i.name), String(i.value));
     case "get_detail_settings":
-      return "Lecture des réglages détaillés";
+      return t('Lecture des réglages détaillés');
     case "set_detail_setting":
-      return `Réglage ${String(i.path)}${i.field ? `.${String(i.field)}` : ""} → ${String(i.value)}`;
+      return t('Réglage {0}{1} → {2}', String(i.path), i.field ? `.${String(i.field)}` : "", String(i.value));
     case "take_photo":
       return typeof i.count === "number" && i.count > 1
-        ? `Déclenchement × ${i.count}`
-        : "Déclenchement";
+        ? t('Déclenchement × {0}', i.count)
+        : t('Déclenchement');
     case "look_live_view":
-      return "Analyse du live view";
+      return t('Analyse du live view');
     case "review_last_photo":
-      return "Analyse de la dernière photo";
+      return t('Analyse de la dernière photo');
     case "focus":
-      return `Mise au point (${String(i.action)})`;
+      return t('Mise au point ({0})', String(i.action));
     case "focus_on_point":
-      return "Mise au point sur le sujet";
+      return t('Mise au point sur le sujet');
     case "record_video":
-      return `Vidéo : ${String(i.action)}`;
+      return t('Vidéo : {0}', String(i.action));
     case "start_auto_mode":
-      return `Mode auto : ${String(i.instruction)}`;
+      return t('Mode auto : {0}', String(i.instruction));
     case "stop_auto_mode":
-      return "Arrêt du mode auto";
+      return t('Arrêt du mode auto');
     case "list_photos":
-      return "Lecture de la carte";
+      return t('Lecture de la carte');
     case "view_photo":
-      return `Analyse de ${String(i.name ?? "la photo")}`;
+      return t('Analyse de {0}', String(i.name ?? t("la photo")));
     case "send_to_phone":
-      return `Copie vers le téléphone (${Array.isArray(i.names) ? i.names.length : 1})`;
+      return t('Copie vers le téléphone ({0})', Array.isArray(i.names) ? i.names.length : 1);
     case "rate_photo":
-      return `Note ${String(i.rating)} → ${String(i.name ?? "photo")}`;
+      return t('Note {0} → {1}', String(i.rating), String(i.name ?? t('photo')));
     case "get_histogram":
-      return "Lecture de l'histogramme";
+      return t('Lecture de l\'histogramme');
     case "get_level":
-      return "Lecture du niveau";
+      return t('Lecture du niveau');
     case "shutter_half_press":
-      return "Déclencheur à mi-course";
+      return t('Déclencheur à mi-course');
     case "shutter_release":
-      return "Déclencheur relâché";
+      return t('Déclencheur relâché');
     case "long_exposure":
-      return `Pose longue ${String(i.seconds)} s`;
+      return t('Pose longue {0} s', String(i.seconds));
     case "start_timelapse":
-      return `Time-lapse toutes les ${String(i.interval_s)} s`;
+      return t('Time-lapse toutes les {0} s', String(i.interval_s));
     case "stop_timelapse":
-      return "Arrêt du time-lapse";
+      return t('Arrêt du time-lapse');
     case "camera_function":
-      return `Fonction boîtier : ${String(i.action)}`;
+      return t('Fonction boîtier : {0}', String(i.action));
     default:
       return e.name;
   }
@@ -268,7 +269,7 @@ const LiveImage = memo(function LiveImage({
         )
       ) : (
         <Text style={styles.viewfinderText}>
-          {live ? "En attente du live view…" : "Appareil non connecté"}
+          {live ? t('En attente du live view…') : t('Appareil non connecté')}
         </Text>
       )}
       {mark ? (
@@ -364,11 +365,11 @@ function Main() {
       const job = transferChain.current.then(async () => {
         try {
           const name = await saveToPhone(cam, path, size);
-          push("action", `${name} copié sur le téléphone`);
+          push("action", t('{0} copié sur le téléphone', name));
         } catch (e) {
           push(
             "error",
-            `Transfert de ${path.split("/").pop()} : ${e instanceof Error ? e.message : String(e)}`,
+            t('Transfert de {0} : {1}', path.split("/").pop(), e instanceof Error ? e.message : String(e)),
           );
         }
       });
@@ -440,7 +441,7 @@ function Main() {
           }),
           (s) => {
             if (autoRunning.current && !s.running)
-              push("info", `Mode auto : ${s.note}`);
+              push('info', t('Mode auto : {0}', s.note));
             autoRunning.current = s.running;
             setAuto(s);
           },
@@ -448,7 +449,7 @@ function Main() {
         );
         const timelapse = new Timelapse(cam, (st) => {
           if (tlRunning.current && !st.running)
-            push("info", `Time-lapse : ${st.note}`);
+            push('info', t('Time-lapse : {0}', st.note));
           tlRunning.current = st.running;
           setTl(st);
         });
@@ -520,7 +521,7 @@ function Main() {
         sessionRef.current = s;
         setSession(s);
         setConn("on");
-        push("info", "Appareil connecté.");
+        push("info", t('Appareil connecté.'));
         try {
           await live.start();
           if (cfg.showLevel === "1")
@@ -528,7 +529,7 @@ function Main() {
         } catch (e) {
           push(
             "error",
-            `Live view indisponible : ${e instanceof Error ? e.message : String(e)}`,
+            t('Live view indisponible : {0}', e instanceof Error ? e.message : String(e)),
           );
         }
         void refreshStatus();
@@ -563,7 +564,7 @@ function Main() {
     try {
       if (await s.cam.ping()) return;
       if (sessionRef.current !== s) return;
-      push("error", "L’appareil ne répond plus. Reconnexion…");
+      push("error", t('L’appareil ne répond plus. Reconnexion…'));
       await connect(settingsRef.current);
     } finally {
       checking.current = false;
@@ -615,7 +616,7 @@ function Main() {
       setSettings(next);
       applyDisplay(next, prev);
       void saveSettings(next).catch(() =>
-        push("error", "Les réglages n'ont pas pu être enregistrés."),
+        push("error", t('Les réglages n\'ont pas pu être enregistrés.')),
       );
     },
     [applyDisplay, push],
@@ -645,7 +646,7 @@ function Main() {
     setInput("");
     push("user", message);
     if (!s) {
-      push("error", "L'appareil n'est pas connecté.");
+      push("error", t('L\'appareil n\'est pas connecté.'));
       return;
     }
     setBusy(true);
@@ -673,7 +674,7 @@ function Main() {
         const result = await s.cam.autofocus();
         setFocusMark({ x: nx, y: ny, state: result });
         if (result === "failed")
-          push("error", "Mise au point échouée à cet endroit.");
+          push("error", t('Mise au point échouée à cet endroit.'));
       } catch (e) {
         setFocusMark(null);
         push("error", e instanceof Error ? e.message : String(e));
@@ -689,7 +690,7 @@ function Main() {
     if (!s) return;
     try {
       await s.cam.shoot(true);
-      push("action", "Déclenchement");
+      push("action", t('Déclenchement'));
     } catch (e) {
       push("error", e instanceof Error ? e.message : String(e));
     }
@@ -722,19 +723,19 @@ function Main() {
           <View>
             <Text style={styles.connText}>
               {conn === "on"
-                ? (status?.model ?? "Connecté")
+                ? (status?.model ?? t('Connecté'))
                 : conn === "connecting"
-                  ? "Connexion…"
-                  : "Se connecter"}
+                  ? t('Connexion…')
+                  : t('Se connecter')}
             </Text>
             {conn === "on" && status?.battery ? (
               <Text style={styles.battery}>
                 {[
                   status?.battery
-                    ? `batterie ${BATTERY[status.battery] ?? status.battery}`
+                    ? t("batterie {0}", BATTERY[status.battery] ?? status.battery)
                     : null,
                   card?.temperature && card.temperature !== "normal"
-                    ? `température : ${card.temperature}`
+                    ? t('température : {0}', card.temperature)
                     : null,
                 ]
                   .filter(Boolean)
@@ -749,7 +750,7 @@ function Main() {
               onPress={() => setGalleryOpen(true)}
               hitSlop={10}
               accessibilityRole="button"
-              accessibilityLabel="Galerie"
+              accessibilityLabel={t('Galerie')}
             >
               <Ionicons name="images-outline" size={25} color={colors.dim} />
             </Pressable>
@@ -758,7 +759,7 @@ function Main() {
             onPress={() => setSettingsOpen(true)}
             hitSlop={10}
             accessibilityRole="button"
-            accessibilityLabel="Réglages"
+            accessibilityLabel={t('Réglages')}
           >
             <Ionicons name="settings-outline" size={25} color={colors.dim} />
           </Pressable>
@@ -814,7 +815,7 @@ function Main() {
           <Pressable
             style={styles.menuBtn}
             onPress={() => setPanelOpen(true)}
-            accessibilityLabel="Tous les réglages"
+            accessibilityLabel={t('Tous les réglages')}
           >
             <Text style={styles.menuBtnIcon}>☰</Text>
           </Pressable>
@@ -826,7 +827,7 @@ function Main() {
           ]}
           onPress={shutter}
           disabled={conn !== "on"}
-          accessibilityLabel="Déclencher"
+          accessibilityLabel={t('Déclencher')}
         >
           <View style={styles.shutterInner} />
         </Pressable>
@@ -836,14 +837,14 @@ function Main() {
         <View style={styles.autoBanner}>
           <View style={styles.autoTextBox}>
             <Text style={styles.autoTitle}>
-              Mode auto · {auto.shots}/{auto.maxShots} photos
+              {t('Mode auto ·')} {auto.shots}/{auto.maxShots} {t('photos')}
             </Text>
             <Text style={styles.autoNote} numberOfLines={2}>
               {auto.note}
             </Text>
           </View>
           <Pressable style={styles.stop} onPress={() => session?.auto.stop()}>
-            <Text style={styles.stopText}>Stop</Text>
+            <Text style={styles.stopText}>{t('Stop')}</Text>
           </Pressable>
         </View>
       ) : null}
@@ -851,8 +852,8 @@ function Main() {
         <View style={styles.autoBanner}>
           <View style={styles.autoTextBox}>
             <Text style={styles.autoTitle}>
-              Time-lapse · {tl.shots}
-              {tl.count ? `/${tl.count}` : ""} photos · toutes les{" "}
+              {t('Time-lapse ·')} {tl.shots}
+              {tl.count ? `/${tl.count}` : ""} {t('photos · toutes les')}{" "}
               {tl.intervalS} s
             </Text>
             <Text style={styles.autoNote} numberOfLines={2}>
@@ -863,7 +864,7 @@ function Main() {
             style={styles.stop}
             onPress={() => session?.timelapse.stop()}
           >
-            <Text style={styles.stopText}>Stop</Text>
+            <Text style={styles.stopText}>{t('Stop')}</Text>
           </Pressable>
         </View>
       ) : null}
@@ -921,7 +922,7 @@ function Main() {
             style={styles.input}
             value={input}
             onChangeText={setInput}
-            placeholder="Dis-moi quoi faire…"
+            placeholder={t('Dis-moi quoi faire…')}
             placeholderTextColor={colors.dim}
             onSubmitEditing={() => void send(input)}
             returnKeyType="send"
@@ -933,7 +934,7 @@ function Main() {
             onPress={() => void send(input)}
             disabled={busy || !input.trim()}
           >
-            <Text style={styles.sendText}>Envoyer</Text>
+            <Text style={styles.sendText}>{t('Envoyer')}</Text>
           </Pressable>
         </View>
       </KeyboardStickyView>
@@ -946,7 +947,7 @@ function Main() {
         saveToPhone={(path, size) => {
           const cam = sessionRef.current?.cam;
           if (!cam)
-            return Promise.reject(new Error("L'appareil n'est pas connecté."));
+            return Promise.reject(new Error(t('L\'appareil n\'est pas connecté.')));
           return saveToPhone(cam, path, size);
         }}
         onLog={(kind, text) => push(kind, text)}

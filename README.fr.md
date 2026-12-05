@@ -12,6 +12,8 @@ App Android (Expo / React Native) pour piloter un Canon EOS M50 Mark II depuis l
 - Mi-course, pose longue (Bulb), time-lapse, mise à l'heure, auteur et copyright, bips, mise en veille.
 - Live view fluide en option (flux continu du boîtier), avec retour automatique au mode image par image s'il se fige ou gêne les commandes.
 
+L'interface suit la langue du téléphone : français, ou anglais pour toute autre langue.
+
 Le téléphone parle directement au boîtier (Camera Control API de Canon, HTTP) et à l'API Anthropic. Aucun serveur intermédiaire.
 
 ## Prérequis

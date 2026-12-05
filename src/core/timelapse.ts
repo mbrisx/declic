@@ -1,5 +1,6 @@
 import { sleep } from './base64';
 import type { Ccapi } from './ccapi';
+import { t } from '../i18n';
 
 export interface TimelapseOptions {
   /** Secondes entre le début de deux photos. */
@@ -41,7 +42,7 @@ export class Timelapse {
 
   describe(): string {
     const s = this.state;
-    return s.running ? `actif, ${s.shots}${s.count ? `/${s.count}` : ''} photos, une toutes les ${s.intervalS} s` : 'inactif';
+    return s.running ? t('actif, {0}{1} photos, une toutes les {2} s', s.shots, s.count ? `/${s.count}` : '', s.intervalS) : 'inactif';
   }
 
   private update(patch: Partial<TimelapseState>): void {
@@ -58,21 +59,21 @@ export class Timelapse {
       af: opts.af ?? false,
     };
     if (o.bulbS > 0 && o.bulbS >= o.intervalS) {
-      throw new Error(`La pose (${o.bulbS} s) doit être plus courte que l'intervalle (${o.intervalS} s).`);
+      throw new Error(t('La pose ({0} s) doit être plus courte que l\'intervalle ({1} s).', o.bulbS, o.intervalS));
     }
     const id = ++this.runId;
-    this.update({ running: true, shots: 0, count: o.count, intervalS: o.intervalS, note: 'Démarrage' });
+    this.update({ running: true, shots: 0, count: o.count, intervalS: o.intervalS, note: t('Démarrage') });
     void this.run(id, o);
     const limit = o.count ? `${o.count} photos` : `${o.maxMinutes} min`;
-    return `Time-lapse lancé : une photo toutes les ${o.intervalS} s${o.bulbS ? ` (pose de ${o.bulbS} s)` : ''}, arrêt après ${limit}.`;
+    return t('Time-lapse lancé : une photo toutes les {0} s{1}, arrêt après {2}.', o.intervalS, o.bulbS ? t(' (pose de {0} s)', o.bulbS) : '', limit);
   }
 
   stop(): string {
-    if (!this.state.running) return "Le time-lapse n'était pas actif.";
+    if (!this.state.running) return t('Le time-lapse n\'était pas actif.');
     this.runId++;
     const shots = this.state.shots;
-    this.update({ running: false, note: 'Arrêté' });
-    return `Time-lapse arrêté après ${shots} photo(s).`;
+    this.update({ running: false, note: t('Arrêté') });
+    return t('Time-lapse arrêté après {0} photo(s).', shots);
   }
 
   private end(id: number, note: string): void {
@@ -86,7 +87,7 @@ export class Timelapse {
     let errors = 0;
     const alive = () => id === this.runId;
     while (alive()) {
-      if (Date.now() - startedAt > o.maxMinutes * 60000) return this.end(id, `Terminé : durée maximale atteinte (${o.maxMinutes} min)`);
+      if (Date.now() - startedAt > o.maxMinutes * 60000) return this.end(id, t('Terminé : durée maximale atteinte ({0} min)', o.maxMinutes));
       const tickStart = Date.now();
       try {
         if (o.bulbS > 0) await this.cam.bulb(o.bulbS, () => !alive());
@@ -96,12 +97,12 @@ export class Timelapse {
         const shots = this.state.shots + 1;
         this.update({ shots, note: `Photo ${shots}${o.count ? `/${o.count}` : ''}` });
         this.onShot?.(shots);
-        if (o.count && shots >= o.count) return this.end(id, `Terminé : ${shots} photos`);
+        if (o.count && shots >= o.count) return this.end(id, t('Terminé : {0} photos', shots));
       } catch (e) {
         if (!alive()) return;
         errors++;
         const message = e instanceof Error ? e.message : String(e);
-        if (errors >= MAX_CONSECUTIVE_ERRORS) return this.end(id, `Arrêt après erreurs répétées : ${message}`);
+        if (errors >= MAX_CONSECUTIVE_ERRORS) return this.end(id, t('Arrêt après erreurs répétées : {0}', message));
         this.update({ note: `Erreur (${errors}) : ${message}` });
       }
       const wait = o.intervalS * 1000 - (Date.now() - tickStart);

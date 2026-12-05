@@ -4,6 +4,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { histogramStats, type LiveViewInfo } from '../core/ccapi';
 import type { LiveView } from '../core/liveview';
 import { colors } from './theme';
+import { t } from '../i18n';
 
 const BINS = 64;
 
@@ -55,9 +56,9 @@ export const Overlays = memo(function Overlays({
           </View>
           {stats ? (
             <Text style={styles.histoText}>
-              {stats.shadowsClipped >= 2 ? `noirs ${stats.shadowsClipped}% · ` : ''}
-              {stats.highlightsClipped >= 2 ? `blancs ${stats.highlightsClipped}% · ` : ''}
-              moy. {stats.mean}
+              {stats.shadowsClipped >= 2 ? t('noirs {0}% · ', stats.shadowsClipped) : ''}
+              {stats.highlightsClipped >= 2 ? t('blancs {0}% · ', stats.highlightsClipped) : ''}
+              {t('moy.')} {stats.mean}
             </Text>
           ) : null}
         </View>

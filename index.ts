@@ -1,3 +1,5 @@
+// Doit rester le premier import : fixe la langue avant le chargement des textes de l'app.
+import './src/i18n/detect';
 import { registerRootComponent } from 'expo';
 
 import App from './App';

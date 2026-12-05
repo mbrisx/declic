@@ -7,6 +7,7 @@ import { Ccapi } from '../core/ccapi';
 import { listModels, type ModelInfo } from '../core/llm';
 import { num, type AppSettings } from '../settings';
 import { colors } from './theme';
+import { t } from '../i18n';
 
 interface Props {
   visible: boolean;
@@ -82,7 +83,7 @@ function ModelPicker(props: {
                 style={styles.input}
                 value={props.value}
                 onChangeText={props.onChange}
-                placeholder="identifiant du modèle"
+                placeholder={t('identifiant du modèle')}
                 placeholderTextColor={colors.dim}
                 autoCapitalize="none"
                 autoCorrect={false}
@@ -122,7 +123,7 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
 
   const loadModels = useCallback(async (apiKey: string) => {
     if (!apiKey.trim()) {
-      setModelsError("Saisis d'abord la clé API pour charger la liste des modèles.");
+      setModelsError(t('Saisis d\'abord la clé API pour charger la liste des modèles.'));
       return;
     }
     setModelsLoading(true);
@@ -152,7 +153,7 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
       const cam = new Ccapi(draft.cameraHost, num(draft.cameraPort, 8080, 1, 65535), undefined, 5000);
       const { routes } = await cam.connect();
       const info = await cam.deviceInfo().catch(() => ({ model: undefined }));
-      setTestResult({ ok: true, text: `Connecté : ${info.model ?? 'boîtier Canon'}, ${routes} fonctions disponibles.` });
+      setTestResult({ ok: true, text: t('Connecté : {0}, {1} fonctions disponibles.', info.model ?? t('boîtier Canon'), routes) });
     } catch (e) {
       setTestResult({ ok: false, text: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -164,41 +165,41 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} onShow={onShow}>
       <View style={[styles.root, { paddingTop: insets.top + 8, paddingBottom: insets.bottom + 8 }]}>
         <View style={styles.header}>
-          <Text style={styles.title}>Réglages</Text>
+          <Text style={styles.title}>{t('Réglages')}</Text>
           <Pressable onPress={onClose} hitSlop={12}>
-            <Text style={styles.close}>Fermer</Text>
+            <Text style={styles.close}>{t('Fermer')}</Text>
           </Pressable>
         </View>
         <KeyboardAwareScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content} bottomOffset={24}>
-          <Text style={styles.section}>Appareil</Text>
+          <Text style={styles.section}>{t('Appareil')}</Text>
           <Field
-            label="Adresse IP du boîtier"
+            label={t('Adresse IP du boîtier')}
             value={draft.cameraHost}
             onChange={set('cameraHost')}
             placeholder="192.168.1.50"
-            hint="Affichée sur l'écran de l'appareil une fois la connexion CCAPI établie."
+            hint={t('Affichée sur l\'écran de l\'appareil une fois la connexion CCAPI établie.')}
             numeric
           />
           <Field label="Port" value={draft.cameraPort} onChange={set('cameraPort')} placeholder="8080" numeric />
           <Pressable style={styles.secondary} onPress={test} disabled={testing || !draft.cameraHost.trim()}>
-            {testing ? <ActivityIndicator color={colors.text} /> : <Text style={styles.secondaryText}>Tester la connexion</Text>}
+            {testing ? <ActivityIndicator color={colors.text} /> : <Text style={styles.secondaryText}>{t('Tester la connexion')}</Text>}
           </Pressable>
           {testResult ? (
             <Text style={[styles.result, { color: testResult.ok ? colors.ok : colors.error }]}>{testResult.text}</Text>
           ) : null}
 
-          <Text style={styles.section}>IA</Text>
+          <Text style={styles.section}>{t('IA')}</Text>
           <Field
-            label="Clé API Anthropic"
+            label={t('Clé API Anthropic')}
             value={draft.apiKey}
             onChange={set('apiKey')}
             placeholder="sk-ant-..."
-            hint="Stockée chiffrée sur ce téléphone, envoyée uniquement à api.anthropic.com."
+            hint={t('Stockée chiffrée sur ce téléphone, envoyée uniquement à api.anthropic.com.')}
             secure
           />
           <ModelPicker
-            label="Modèle pour les commandes"
-            hint="Un modèle plus capable comprend mieux les demandes complexes."
+            label={t('Modèle pour les commandes')}
+            hint={t('Un modèle plus capable comprend mieux les demandes complexes.')}
             value={draft.commandModel}
             models={models}
             loading={modelsLoading}
@@ -207,8 +208,8 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
             onChange={set('commandModel')}
           />
           <ModelPicker
-            label="Modèle pour le mode auto"
-            hint="Appelé à chaque analyse : un modèle rapide et peu coûteux convient."
+            label={t('Modèle pour le mode auto')}
+            hint={t('Appelé à chaque analyse : un modèle rapide et peu coûteux convient.')}
             value={draft.autoModel}
             models={models}
             loading={modelsLoading}
@@ -218,7 +219,7 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
           />
 
           <View style={styles.field}>
-            <Text style={styles.label}>Images gardées en mémoire par l’IA</Text>
+            <Text style={styles.label}>{t('Images gardées en mémoire par l’IA')}</Text>
             <View style={styles.segment}>
               {['2', '4', '6', '10', '20'].map((value) => (
                 <Pressable
@@ -231,19 +232,18 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
               ))}
             </View>
             <Text style={styles.hint}>
-              Photos et vues du live view que l’IA peut encore regarder à la commande suivante. Au-delà, elle les
-              rouvre au besoin. Plus d’images : meilleure mémoire, mais plus de tokens à chaque commande.
+              {t('Photos et vues du live view que l’IA peut encore regarder à la commande suivante. Au-delà, elle les rouvre au besoin. Plus d’images : meilleure mémoire, mais plus de tokens à chaque commande.')}
             </Text>
           </View>
 
-          <Text style={styles.section}>Photos</Text>
+          <Text style={styles.section}>{t('Photos')}</Text>
           <View style={styles.field}>
-            <Text style={styles.label}>Transfert automatique vers le téléphone</Text>
+            <Text style={styles.label}>{t('Transfert automatique vers le téléphone')}</Text>
             <View style={styles.segment}>
               {(
                 [
-                  ['off', 'Désactivé'],
-                  ['display', 'Taille écran'],
+                  ['off', t('Désactivé')],
+                  ['display', t('Taille écran')],
                   ['main', 'Original'],
                 ] as const
               ).map(([value, label]) => (
@@ -257,8 +257,7 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
               ))}
             </View>
             <Text style={styles.hint}>
-              Chaque nouvelle photo est copiée dans l’album « Déclic ». Taille écran : rapide. Original : fichier complet, RAW
-              compris, plus lent en Wi-Fi.
+              {t('Chaque nouvelle photo est copiée dans l’album « Déclic ». Taille écran : rapide. Original : fichier complet, RAW compris, plus lent en Wi-Fi.')}
             </Text>
           </View>
           <Pressable
@@ -266,26 +265,26 @@ export function SettingsModal({ visible, settings, onClose, onSave }: Props) {
             onPress={() => setDraft((d) => ({ ...d, smoothLiveView: d.smoothLiveView === '1' ? '0' : '1' }))}
           >
             <View style={styles.toggleText}>
-              <Text style={styles.label}>Live view fluide (expérimental)</Text>
-              <Text style={styles.hint}>Coupé automatiquement s’il se fige ou si le boîtier refuse les autres commandes.</Text>
+              <Text style={styles.label}>{t('Live view fluide (expérimental)')}</Text>
+              <Text style={styles.hint}>{t('Coupé automatiquement s’il se fige ou si le boîtier refuse les autres commandes.')}</Text>
             </View>
             <View style={[styles.switch, draft.smoothLiveView === '1' && styles.switchOn]}>
               <View style={[styles.knob, draft.smoothLiveView === '1' && styles.knobOn]} />
             </View>
           </Pressable>
 
-          <Text style={styles.section}>Mode auto</Text>
+          <Text style={styles.section}>{t('Mode auto')}</Text>
           <Field
-            label="Intervalle entre deux analyses (s)"
+            label={t('Intervalle entre deux analyses (s)')}
             value={draft.autoIntervalS}
             onChange={set('autoIntervalS')}
             numeric
           />
-          <Field label="Nombre maximal de photos" value={draft.autoMaxShots} onChange={set('autoMaxShots')} numeric />
-          <Field label="Durée maximale (min)" value={draft.autoMaxMinutes} onChange={set('autoMaxMinutes')} numeric />
+          <Field label={t('Nombre maximal de photos')} value={draft.autoMaxShots} onChange={set('autoMaxShots')} numeric />
+          <Field label={t('Durée maximale (min)')} value={draft.autoMaxMinutes} onChange={set('autoMaxMinutes')} numeric />
 
           <Pressable style={styles.primary} onPress={() => onSave(draft)}>
-            <Text style={styles.primaryText}>Enregistrer</Text>
+            <Text style={styles.primaryText}>{t('Enregistrer')}</Text>
           </Pressable>
         </KeyboardAwareScrollView>
       </View>

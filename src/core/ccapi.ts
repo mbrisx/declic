@@ -1,4 +1,5 @@
 import { base64ToBytes, responseToBase64, sleep } from './base64';
+import { t } from '../i18n';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -115,11 +116,11 @@ const TRANSIENT = /busy|during shooting|preparation|^HTTP 503$/i;
 
 function explain(status: number, message: string): string {
   if (status === 401) {
-    return "Authentification refusée : un compte est activé dans le menu Camera Control API du boîtier, et cette app ne gère pas les comptes. Désactive-le";
+    return t('Authentification refusée : un compte est activé dans le menu Camera Control API du boîtier, et cette app ne gère pas les comptes. Désactive-le dans ce menu.');
   }
-  if (/out of focus/i.test(message)) return 'Mise au point impossible, photo non prise (Out of focus)';
-  if (/mode not supported/i.test(message)) return 'Impossible dans le mode actuel du boîtier (Mode not supported)';
-  if (/can not write to card/i.test(message)) return 'Écriture sur la carte impossible (Can not write to card)';
+  if (/out of focus/i.test(message)) return t('Mise au point impossible, photo non prise (Out of focus)');
+  if (/mode not supported/i.test(message)) return t('Impossible dans le mode actuel du boîtier (Mode not supported)');
+  if (/can not write to card/i.test(message)) return t('Écriture sur la carte impossible (Can not write to card)');
   return message;
 }
 
@@ -319,8 +320,8 @@ export class Ccapi {
       const aborted = (e as { name?: string })?.name === 'AbortError';
       throw new CcapiError(
         aborted
-          ? `Le boîtier ne répond pas (${this.baseUrl}). Vérifie le Wi-Fi et l'écran CCAPI de l'appareil.`
-          : `Connexion au boîtier impossible (${this.baseUrl}).`,
+          ? t('Le boîtier ne répond pas ({0}). Vérifie le Wi-Fi et l\'écran CCAPI de l\'appareil.', this.baseUrl)
+          : t('Connexion au boîtier impossible ({0}).', this.baseUrl),
       );
     } finally {
       clearTimeout(timer);
@@ -479,15 +480,15 @@ export class Ccapi {
     const key = name.trim().toLowerCase();
     const path = `${this.path('shooting/settings')}/${key}`;
     const current = toSettingInfo(await this.request<unknown>('GET', path));
-    if (!current) throw new CcapiError(`Réglage inconnu du boîtier : ${key}`);
+    if (!current) throw new CcapiError(t('Réglage inconnu du boîtier : {0}', key));
     if (current.options.length === 0) {
       throw new CcapiError(
-        `"${key}" n'est pas modifiable dans le mode actuel (molette de mode physique). Valeur actuelle : ${current.value}.`,
+        t('"{0}" n\'est pas modifiable dans le mode actuel (molette de mode physique). Valeur actuelle : {1}.', key, current.value),
       );
     }
     const exact = matchOption(String(value), current.options);
     if (exact === null) {
-      throw new CcapiError(`Valeur "${value}" refusée pour ${key}. Valeurs possibles : ${current.options.join(', ')}`);
+      throw new CcapiError(t('Valeur "{0}" refusée pour {1}. Valeurs possibles : {2}', value, key, current.options.join(', ')));
     }
     await this.put(path, exact);
     return exact;
@@ -531,22 +532,22 @@ export class Ccapi {
   async setDetail(path: string, field: string | null, value: string | number): Promise<string> {
     const full = this.path(`shooting/settings/${path}`);
     const current = parseDetail(path, await this.request<unknown>('GET', full));
-    if (!current) throw new CcapiError(`Réglage inconnu du boîtier : ${path}`);
+    if (!current) throw new CcapiError(t('Réglage inconnu du boîtier : {0}', path));
     const target = current.fields.find((f) => f.key === field);
-    if (!target) throw new CcapiError(`Champ inconnu pour ${path} : ${field}`);
+    if (!target) throw new CcapiError(t('Champ inconnu pour {0} : {1}', path, field));
     let next: string | number;
     if (target.kind === 'range') {
       const n = typeof value === 'number' ? value : parseFloat(String(value));
       if (!Number.isFinite(n) || n < target.min || n > target.max) {
-        throw new CcapiError(`Valeur hors plage pour ${path}${field ? `.${field}` : ''} : de ${target.min} à ${target.max}.`);
+        throw new CcapiError(t('Valeur hors plage pour {0}{1} : de {2} à {3}.', path, field ? `.${field}` : '', target.min, target.max));
       }
       next = Math.round((n - target.min) / target.step) * target.step + target.min;
     } else if (target.kind === 'list') {
       const exact = matchOption(String(value), target.options);
-      if (exact === null) throw new CcapiError(`Valeur "${value}" refusée. Valeurs possibles : ${target.options.join(', ')}`);
+      if (exact === null) throw new CcapiError(t('Valeur "{0}" refusée. Valeurs possibles : {1}', value, target.options.join(', ')));
       next = exact;
     } else {
-      throw new CcapiError(`${path}${field ? `.${field}` : ''} n'est pas modifiable.`);
+      throw new CcapiError(t('{0}{1} n\'est pas modifiable.', path, field ? `.${field}` : ''));
     }
     if (field === null) {
       await this.put(full, next);
@@ -632,7 +633,7 @@ export class Ccapi {
       retries,
     });
     const info = parseLiveViewInfo(base64ToBytes(b64));
-    if (!info) throw new CcapiError('Informations du live view illisibles.');
+    if (!info) throw new CcapiError(t('Informations du live view illisibles.'));
     this.lastInfo = { at: Date.now(), info };
     return info;
   }
@@ -643,9 +644,9 @@ export class Ccapi {
    */
   async setAfPoint(nx: number, ny: number): Promise<{ x: number; y: number }> {
     if (!this.supports('shooting/liveview/afframeposition')) {
-      throw new CcapiError("Ce boîtier n'annonce pas le placement du collimateur AF.");
+      throw new CcapiError(t('Ce boîtier n\'annonce pas le placement du collimateur AF.'));
     }
-    if (!Number.isFinite(nx) || !Number.isFinite(ny)) throw new CcapiError('Point de mise au point invalide.');
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) throw new CcapiError(t('Point de mise au point invalide.'));
     // Juste après une photo, le boîtier écrit sur la carte et répond "Device busy" pendant 1 à 3 s :
     // on patiente plus longtemps, puis on se rabat sur la position d'image connue (elle ne change qu'avec le zoom).
     let info: LiveViewInfo;
@@ -704,7 +705,7 @@ export class Ccapi {
     }
     const body = res.body as ReadableStream<Uint8Array> | null;
     if (!body || typeof body.getReader !== 'function') {
-      throw new CcapiError('lecture en flux non prise en charge sur ce téléphone');
+      throw new CcapiError(t('lecture en flux non prise en charge sur ce téléphone'));
     }
     return body.getReader();
   }
@@ -870,7 +871,7 @@ export class Ccapi {
     const current = await this.functionSetting(name);
     if (!current) throw new CcapiError(`Fonction indisponible : ${name}`);
     const exact = matchOption(value, current.options);
-    if (exact === null) throw new CcapiError(`Valeur "${value}" refusée. Valeurs possibles : ${current.options.join(', ')}`);
+    if (exact === null) throw new CcapiError(t('Valeur "{0}" refusée. Valeurs possibles : {1}', value, current.options.join(', ')));
     await this.request('PUT', this.path(`functions/${name}`), { body: { value: exact } });
     return exact;
   }
@@ -910,7 +911,7 @@ export class Ccapi {
     const all = await this.request<Record<string, unknown>>('GET', this.path('shooting/settings'));
     const tv = toSettingInfo(all['tv'])?.value;
     if (tv !== 'bulb') {
-      throw new CcapiError(`Pose longue impossible : la vitesse est ${tv ?? 'inconnue'}. Mets le boîtier en M et la vitesse sur Bulb.`);
+      throw new CcapiError(t('Pose longue impossible : la vitesse est {0}. Mets le boîtier en M et la vitesse sur Bulb.', tv ?? 'inconnue'));
     }
     await this.shutterButton('full_press', false);
     try {

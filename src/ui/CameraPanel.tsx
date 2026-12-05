@@ -6,60 +6,61 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { CardStatus, Ccapi, DetailSetting, SettingEntry, SettingField, SettingInfo } from '../core/ccapi';
 import type { Timelapse } from '../core/timelapse';
 import { colors } from './theme';
+import { t } from '../i18n';
 
 const LABELS: Record<string, string> = {
-  shootingmodedial: 'Mode (molette)',
+  shootingmodedial: t('Mode (molette)'),
   shootingmode: 'Mode',
-  av: 'Ouverture',
-  tv: 'Vitesse',
+  av: t('Ouverture'),
+  tv: t('Vitesse'),
   iso: 'ISO',
-  exposure: "Correction d'exposition",
-  aeb: "Bracketing d'exposition",
-  metering: 'Mesure',
-  afmethod: 'Méthode AF',
-  afoperation: 'Mode AF',
-  drive: 'Acquisition',
-  wb: 'Balance des blancs',
-  colortemperature: 'Température de couleur',
-  wbshift: 'Décalage de balance des blancs',
-  wbbracket: 'Bracketing de balance des blancs',
-  colorspace: 'Espace couleur',
-  picturestyle: "Style d'image",
-  stillimagequality: "Qualité d'image",
-  stillimageaspectratio: "Format d'image",
+  exposure: t('Correction d\'exposition'),
+  aeb: t('Bracketing d\'exposition'),
+  metering: t('Mesure'),
+  afmethod: t('Méthode AF'),
+  afoperation: t('Mode AF'),
+  drive: t('Acquisition'),
+  wb: t('Balance des blancs'),
+  colortemperature: t('Température de couleur'),
+  wbshift: t('Décalage de balance des blancs'),
+  wbbracket: t('Bracketing de balance des blancs'),
+  colorspace: t('Espace couleur'),
+  picturestyle: t('Style d\'image'),
+  stillimagequality: t('Qualité d\'image'),
+  stillimageaspectratio: t('Format d\'image'),
   flash: 'Flash',
-  moviequality: 'Qualité vidéo',
-  soundrecording: 'Son',
-  'soundrecording/level': "Niveau d'enregistrement",
-  'soundrecording/windfilter': 'Filtre anti-vent',
-  'soundrecording/attenuator': 'Atténuateur',
+  moviequality: t('Qualité vidéo'),
+  soundrecording: t('Son'),
+  'soundrecording/level': t('Niveau d\'enregistrement'),
+  'soundrecording/windfilter': t('Filtre anti-vent'),
+  'soundrecording/attenuator': t('Atténuateur'),
 };
 
 const STYLE_NAMES: Record<string, string> = {
   auto: 'Auto',
   standard: 'Standard',
   portrait: 'Portrait',
-  landscape: 'Paysage',
-  finedetail: 'Détails fins',
-  neutral: 'Neutre',
-  faithful: 'Fidèle',
+  landscape: t('Paysage'),
+  finedetail: t('Détails fins'),
+  neutral: t('Neutre'),
+  faithful: t('Fidèle'),
   monochrome: 'Monochrome',
-  userdef1: 'Utilisateur 1',
-  userdef2: 'Utilisateur 2',
-  userdef3: 'Utilisateur 3',
+  userdef1: t('Utilisateur 1'),
+  userdef2: t('Utilisateur 2'),
+  userdef3: t('Utilisateur 3'),
 };
 
 const FIELD_LABELS: Record<string, string> = {
-  ba: 'Bleu (−) / Ambre (+)',
-  mg: 'Magenta (−) / Vert (+)',
-  sharpness_strength: 'Netteté : force',
-  sharpness_fineness: 'Netteté : finesse',
-  sharpness_threshold: 'Netteté : seuil',
-  contrast: 'Contraste',
+  ba: t('Bleu (−) / Ambre (+)'),
+  mg: t('Magenta (−) / Vert (+)'),
+  sharpness_strength: t('Netteté : force'),
+  sharpness_fineness: t('Netteté : finesse'),
+  sharpness_threshold: t('Netteté : seuil'),
+  contrast: t('Contraste'),
   saturation: 'Saturation',
-  colortone: 'Teinte',
-  filtereffect: 'Effet de filtre',
-  toningeffect: 'Virage',
+  colortone: t('Teinte'),
+  filtereffect: t('Effet de filtre'),
+  toningeffect: t('Virage'),
   raw: 'RAW',
   jpeg: 'JPEG',
 };
@@ -67,20 +68,20 @@ const FIELD_LABELS: Record<string, string> = {
 function labelFor(path: string): string {
   if (LABELS[path]) return LABELS[path];
   const style = /^picturestyle\/([^/]+)$/.exec(path);
-  if (style) return `Style ${STYLE_NAMES[style[1]] ?? style[1]} : paramètres`;
+  if (style) return t('Style {0} : paramètres', STYLE_NAMES[style[1]] ?? style[1]);
   const base = /^picturestyle\/([^/]+)\/basepicturestyle$/.exec(path);
-  if (base) return `Style ${STYLE_NAMES[base[1]] ?? base[1]} : style de base`;
+  if (base) return t('Style {0} : style de base', STYLE_NAMES[base[1]] ?? base[1]);
   return path;
 }
 
 type Section = 'expo' | 'focus' | 'color' | 'image' | 'movie' | 'other';
 const SECTIONS: { id: Section; title: string }[] = [
-  { id: 'expo', title: 'Exposition' },
-  { id: 'focus', title: 'Mise au point et acquisition' },
-  { id: 'color', title: 'Couleur et style' },
+  { id: 'expo', title: t('Exposition') },
+  { id: 'focus', title: t('Mise au point et acquisition') },
+  { id: 'color', title: t('Couleur et style') },
   { id: 'image', title: 'Image' },
-  { id: 'movie', title: 'Vidéo et son' },
-  { id: 'other', title: 'Autres' },
+  { id: 'movie', title: t('Vidéo et son') },
+  { id: 'other', title: t('Autres') },
 ];
 
 function sectionOf(path: string): Section {
@@ -104,14 +105,14 @@ type Row = { kind: 'simple'; path: string; entry: SettingEntry } | { kind: 'deta
 const SHORT: Record<string, string> = {
   ba: 'BA',
   mg: 'MG',
-  sharpness_strength: 'Force',
-  sharpness_fineness: 'Finesse',
-  sharpness_threshold: 'Seuil',
-  contrast: 'Contraste',
+  sharpness_strength: t('Force'),
+  sharpness_fineness: t('Finesse'),
+  sharpness_threshold: t('Seuil'),
+  contrast: t('Contraste'),
   saturation: 'Saturation',
-  colortone: 'Teinte',
-  filtereffect: 'Filtre',
-  toningeffect: 'Virage',
+  colortone: t('Teinte'),
+  filtereffect: t('Filtre'),
+  toningeffect: t('Virage'),
   raw: 'RAW',
   jpeg: 'JPEG',
 };
@@ -123,14 +124,14 @@ function summary(detail: DetailSetting): string {
 type DisplayKey = 'smoothLiveView' | 'showHistogram' | 'showLevel';
 
 const FUNCTION_LABELS: Record<'beep' | 'displayoff' | 'autopoweroff', string> = {
-  beep: 'Bips',
-  displayoff: "Extinction de l'écran (s)",
-  autopoweroff: 'Mise en veille (s)',
+  beep: t('Bips'),
+  displayoff: t('Extinction de l\'écran (s)'),
+  autopoweroff: t('Mise en veille (s)'),
 };
 
 function formatBytes(n?: number): string {
   if (n === undefined) return '?';
-  return n >= 1e9 ? `${(n / 1e9).toFixed(1)} Go` : `${Math.round(n / 1e6)} Mo`;
+  return n >= 1e9 ? t('{0} Go', (n / 1e9).toFixed(1)) : t('{0} Mo', Math.round(n / 1e6));
 }
 
 interface Props {
@@ -231,19 +232,19 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
   };
 
   const need = (): Ccapi => {
-    if (!cam) throw new Error("L'appareil n'est pas connecté.");
+    if (!cam) throw new Error(t('L\'appareil n\'est pas connecté.'));
     return cam;
   };
 
   const chooseSimple = (name: string, value: string) =>
-    run(`${name}=${value}`, async () => `${labelFor(name)} : ${await need().setSetting(name, value)}`, name === 'picturestyle' ? 'both' : 'simple');
+    run(`${name}=${value}`, async () => t('{0} : {1}', labelFor(name), await need().setSetting(name, value)), name === 'picturestyle' ? 'both' : 'simple');
 
   const chooseDetail = (path: string, field: SettingField, value: string | number) =>
     run(
       `${path}.${field.key}=${value}`,
       async () => {
         const applied = await need().setDetail(path, field.key, value);
-        return `${labelFor(path)}${field.key ? ` · ${FIELD_LABELS[field.key] ?? field.key}` : ''} : ${applied}`;
+        return t('{0} : {1}', `${labelFor(path)}${field.key ? ` · ${FIELD_LABELS[field.key] ?? field.key}` : ''}`, applied);
       },
       'details',
     );
@@ -253,14 +254,14 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
       `focus-${direction}${step}`,
       async () => {
         await need().driveFocus(direction, step);
-        return `Mise au point manuelle : ${direction === 'near' ? 'plus près' : 'plus loin'}`;
+        return t('Mise au point manuelle : {0}', direction === 'near' ? t('plus près') : t('plus loin'));
       },
       'simple',
     );
 
   const renderField = (path: string, f: SettingField) => {
     if (f.kind === 'fixed') {
-      return <Text style={styles.fixedValue}>{f.value} · non modifiable</Text>;
+      return <Text style={styles.fixedValue}>{f.value} {t('· non modifiable')}</Text>;
     }
     if (f.kind === 'range') {
       const busyKey = (v: number) => `${path}.${f.key}=${v}`;
@@ -316,7 +317,7 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
             <Text style={styles.rowLabel}>{labelFor(e.name)}</Text>
             <Text style={[styles.rowValue, !editable && styles.rowLocked]}>
               {e.name === 'picturestyle' ? (STYLE_NAMES[e.value] ?? e.value) : e.value}
-              {editable ? '' : '  · fixe'}
+              {editable ? '' : t('  · fixe')}
             </Text>
           </Pressable>
           {expanded ? (
@@ -364,25 +365,25 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
       <Pressable style={styles.backdrop} onPress={onClose} />
       <View style={[styles.sheet, { paddingBottom: insets.bottom + 12 }]}>
         <View style={styles.header}>
-          <Text style={styles.title}>Réglages de l’appareil</Text>
+          <Text style={styles.title}>{t('Réglages de l’appareil')}</Text>
           <Pressable onPress={onClose} hitSlop={12}>
-            <Text style={styles.close}>Fermer</Text>
+            <Text style={styles.close}>{t('Fermer')}</Text>
           </Pressable>
         </View>
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
         <KeyboardAwareScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" bottomOffset={24}>
-          <Text style={styles.section}>Affichage</Text>
-          <Toggle label="Histogramme" on={display.histogram} onPress={() => onToggleDisplay('showHistogram')} />
-          <Toggle label="Niveau électronique" on={display.level} onPress={() => onToggleDisplay('showLevel')} />
+          <Text style={styles.section}>{t('Affichage')}</Text>
+          <Toggle label={t('Histogramme')} on={display.histogram} onPress={() => onToggleDisplay('showHistogram')} />
+          <Toggle label={t('Niveau électronique')} on={display.level} onPress={() => onToggleDisplay('showLevel')} />
           <Toggle
-            label="Live view fluide (expérimental)"
-            hint="Flux continu du boîtier. Coupé automatiquement s'il se fige ou gêne les autres commandes."
+            label={t('Live view fluide (expérimental)')}
+            hint={t('Flux continu du boîtier. Coupé automatiquement s\'il se fige ou gêne les autres commandes.')}
             on={display.smooth}
             onPress={() => onToggleDisplay('smoothLiveView')}
           />
 
-          <Text style={styles.section}>Commandes</Text>
+          <Text style={styles.section}>{t('Commandes')}</Text>
           <View style={styles.actions}>
             <Action
               label="Autofocus"
@@ -392,14 +393,14 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
                   'af',
                   async () => {
                     const r = await need().autofocus();
-                    return r === 'ok' ? 'Mise au point faite' : r === 'failed' ? 'Mise au point échouée' : 'Autofocus lancé';
+                    return r === 'ok' ? t('Mise au point faite') : r === 'failed' ? t('Mise au point échouée') : t('Autofocus lancé');
                   },
                   'simple',
                 )
               }
             />
             <Action
-              label={recording ? 'Arrêter la vidéo' : 'Filmer'}
+              label={recording ? t('Arrêter la vidéo') : t('Filmer')}
               busy={pending === 'rec'}
               danger={recording}
               onPress={() =>
@@ -408,46 +409,46 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
                   async () => {
                     await need().record(recording ? 'stop' : 'start');
                     setRecording(!recording);
-                    return recording ? 'Vidéo arrêtée' : 'Vidéo démarrée';
+                    return recording ? t('Vidéo arrêtée') : t('Vidéo démarrée');
                   },
                   'simple',
                 )
               }
             />
           </View>
-          <Text style={styles.hint}>Mise au point manuelle (objectif en AF)</Text>
+          <Text style={styles.hint}>{t('Mise au point manuelle (objectif en AF)')}</Text>
           <View style={styles.actions}>
-            <Action label="« Près" busy={pending === 'focus-near3'} onPress={() => focus('near', 3)} />
-            <Action label="‹ Près" busy={pending === 'focus-near1'} onPress={() => focus('near', 1)} />
-            <Action label="Loin ›" busy={pending === 'focus-far1'} onPress={() => focus('far', 1)} />
-            <Action label="Loin »" busy={pending === 'focus-far3'} onPress={() => focus('far', 3)} />
+            <Action label={t('« Près')} busy={pending === 'focus-near3'} onPress={() => focus('near', 3)} />
+            <Action label={t('‹ Près')} busy={pending === 'focus-near1'} onPress={() => focus('near', 1)} />
+            <Action label={t('Loin ›')} busy={pending === 'focus-far1'} onPress={() => focus('far', 1)} />
+            <Action label={t('Loin »')} busy={pending === 'focus-far3'} onPress={() => focus('far', 3)} />
           </View>
-          <Text style={styles.hint}>Touche le live view pour faire la mise au point à cet endroit.</Text>
-          <Text style={styles.hint}>Déclencheur</Text>
+          <Text style={styles.hint}>{t('Touche le live view pour faire la mise au point à cet endroit.')}</Text>
+          <Text style={styles.hint}>{t('Déclencheur')}</Text>
           <View style={styles.actions}>
             <Action
-              label="Mi-course (verrouiller)"
+              label={t('Mi-course (verrouiller)')}
               busy={pending === 'half'}
               onPress={() =>
                 run(
                   'half',
                   async () => {
                     await need().shutterButton('half_press', true);
-                    return 'Mise au point et exposition verrouillées (mi-course)';
+                    return t('Mise au point et exposition verrouillées (mi-course)');
                   },
                   'none',
                 )
               }
             />
             <Action
-              label="Relâcher"
+              label={t('Relâcher')}
               busy={pending === 'release'}
               onPress={() =>
                 run(
                   'release',
                   async () => {
                     await need().shutterButton('release', false);
-                    return 'Déclencheur relâché';
+                    return t('Déclencheur relâché');
                   },
                   'none',
                 )
@@ -455,8 +456,8 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
             />
           </View>
 
-          <Text style={styles.section}>Pose longue et time-lapse</Text>
-          <Text style={styles.hint}>Pose longue : boîtier en M, vitesse sur Bulb.</Text>
+          <Text style={styles.section}>{t('Pose longue et time-lapse')}</Text>
+          <Text style={styles.hint}>{t('Pose longue : boîtier en M, vitesse sur Bulb.')}</Text>
           <View style={styles.actions}>
             {[5, 10, 30, 60, 120].map((sec) => (
               <Action
@@ -468,7 +469,7 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
                     `bulb${sec}`,
                     async () => {
                       await need().bulb(sec);
-                      return `Pose longue de ${sec} s terminée`;
+                      return t('Pose longue de {0} s terminée', sec);
                     },
                     'none',
                   )
@@ -476,27 +477,27 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
               />
             ))}
           </View>
-          <Text style={styles.hint}>Time-lapse : intervalle</Text>
+          <Text style={styles.hint}>{t('Time-lapse : intervalle')}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
             {[2, 5, 10, 30, 60, 300].map((v) => (
               <Option key={v} label={v >= 60 ? `${v / 60} min` : `${v} s`} selected={tlInterval === v} busy={false} onPress={() => setTlInterval(v)} />
             ))}
           </ScrollView>
-          <Text style={styles.hint}>Nombre de photos</Text>
+          <Text style={styles.hint}>{t('Nombre de photos')}</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
             {[10, 30, 60, 120, 300, 0].map((v) => (
-              <Option key={v} label={v === 0 ? 'Illimité (1 h max)' : String(v)} selected={tlCount === v} busy={false} onPress={() => setTlCount(v)} />
+              <Option key={v} label={v === 0 ? t('Illimité (1 h max)') : String(v)} selected={tlCount === v} busy={false} onPress={() => setTlCount(v)} />
             ))}
           </ScrollView>
           <View style={styles.actions}>
             <Action
-              label={timelapseRunning ? 'Arrêter le time-lapse' : 'Lancer le time-lapse'}
+              label={timelapseRunning ? t('Arrêter le time-lapse') : t('Lancer le time-lapse')}
               danger={timelapseRunning}
               onPress={() =>
                 run(
                   'tl',
                   async () => {
-                    if (!timelapse) throw new Error("L'appareil n'est pas connecté.");
+                    if (!timelapse) throw new Error(t('L\'appareil n\'est pas connecté.'));
                     return timelapse.current.running
                       ? timelapse.stop()
                       : timelapse.start({ intervalS: tlInterval, count: tlCount, maxMinutes: 60 });
@@ -518,13 +519,13 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
                 {sec.id === 'color' && details === null && entries.length > 0 ? (
                   <View style={styles.loadingRow}>
                     <ActivityIndicator size="small" color={colors.dim} />
-                    <Text style={styles.hint}>Lecture des réglages détaillés…</Text>
+                    <Text style={styles.hint}>{t('Lecture des réglages détaillés…')}</Text>
                   </View>
                 ) : null}
                 {sec.id === 'color' && details && details.some((d) => d.path.startsWith('picturestyle/')) ? (
                   <Pressable onPress={() => setAllStyles(!allStyles)} style={styles.linkRow}>
                     <Text style={styles.link}>
-                      {allStyles ? 'Afficher seulement le style choisi' : 'Afficher les paramètres de tous les styles'}
+                      {allStyles ? t('Afficher seulement le style choisi') : t('Afficher les paramètres de tous les styles')}
                     </Text>
                   </Pressable>
                 ) : null}
@@ -532,17 +533,17 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
             );
           })}
           <Text style={styles.hint}>
-            Les réglages marqués « fixe » dépendent de la molette de mode du boîtier, qui ne se tourne pas à distance.
+            {t('Les réglages marqués « fixe » dépendent de la molette de mode du boîtier, qui ne se tourne pas à distance.')}
           </Text>
 
-          <Text style={styles.section}>Boîtier</Text>
+          <Text style={styles.section}>{t('Boîtier')}</Text>
           {card ? (
             <Text style={styles.info}>
               {[
-                card.shotsLeft !== undefined ? `${card.shotsLeft} photos restantes` : null,
-                card.videoSecondsLeft !== undefined ? `${Math.floor(card.videoSecondsLeft / 60)} min de vidéo` : null,
-                card.freeBytes !== undefined ? `${formatBytes(card.freeBytes)} libres sur ${formatBytes(card.capacityBytes)}` : null,
-                card.temperature ? `température : ${card.temperature}` : null,
+                card.shotsLeft !== undefined ? t('{0} photos restantes', card.shotsLeft) : null,
+                card.videoSecondsLeft !== undefined ? t('{0} min de vidéo', Math.floor(card.videoSecondsLeft / 60)) : null,
+                card.freeBytes !== undefined ? t('{0} libres sur {1}', formatBytes(card.freeBytes), formatBytes(card.capacityBytes)) : null,
+                card.temperature ? t('température : {0}', card.temperature) : null,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -550,9 +551,9 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
           ) : null}
           <View style={styles.actions}>
             <Action
-              label="Mettre à l'heure du téléphone"
+              label={t('Mettre à l\'heure du téléphone')}
               busy={pending === 'time'}
-              onPress={() => run('time', async () => `Boîtier mis à l'heure : ${await need().syncDateTime()}`, 'none')}
+              onPress={() => run('time', async () => t('Boîtier mis à l\'heure : {0}', await need().syncDateTime()), 'none')}
             />
           </View>
           {(['beep', 'displayoff', 'autopoweroff'] as const).map((name) => {
@@ -565,7 +566,7 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
                   {f.options.map((o) => (
                     <Option
                       key={o}
-                      label={o === 'disable' ? (name === 'beep' ? 'coupés' : 'jamais') : o === 'enable' ? 'activés' : o === 'disabletouch' ? 'sauf tactile' : o}
+                      label={o === 'disable' ? (name === 'beep' ? t('coupés') : t('jamais')) : o === 'enable' ? t('activés') : o === 'disabletouch' ? t('sauf tactile') : o}
                       selected={o === f.value}
                       busy={pending === `${name}=${o}`}
                       onPress={() =>
@@ -586,7 +587,7 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
             );
           })}
           <NameField
-            label="Auteur (inscrit dans les photos)"
+            label={t('Auteur (inscrit dans les photos)')}
             value={author}
             onChange={setAuthor}
             busy={pending === 'author'}
@@ -595,14 +596,14 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
                 'author',
                 async () => {
                   await need().setRegisteredName('author', author.trim());
-                  return `Auteur : ${author.trim() || '(vide)'}`;
+                  return t('Auteur : {0}', author.trim() || t('(vide)'));
                 },
                 'none',
               )
             }
           />
           <NameField
-            label="Copyright (inscrit dans les photos)"
+            label={t('Copyright (inscrit dans les photos)')}
             value={copyright}
             onChange={setCopyright}
             busy={pending === 'copyright'}
@@ -611,7 +612,7 @@ export function CameraPanel({ visible, cam, timelapse, timelapseRunning, display
                 'copyright',
                 async () => {
                   await need().setRegisteredName('copyright', copyright.trim());
-                  return `Copyright : ${copyright.trim() || '(vide)'}`;
+                  return t('Copyright : {0}', copyright.trim() || t('(vide)'));
                 },
                 'none',
               )
@@ -647,11 +648,11 @@ function NameField(props: { label: string; value: string; onChange: (v: string) 
           value={props.value}
           onChangeText={props.onChange}
           placeholderTextColor={colors.dim}
-          placeholder="(vide)"
+          placeholder={t('(vide)')}
           autoCorrect={false}
         />
         <Pressable style={styles.saveBtn} onPress={props.onSave}>
-          {props.busy ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.saveText}>OK</Text>}
+          {props.busy ? <ActivityIndicator size="small" color="#fff" /> : <Text style={styles.saveText}>{t('OK')}</Text>}
         </Pressable>
       </View>
     </View>

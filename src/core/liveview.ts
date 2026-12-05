@@ -1,5 +1,6 @@
 import { bytesToBase64, sleep } from './base64';
 import { CcapiError, type Ccapi, type LiveViewInfo } from './ccapi';
+import { t } from '../i18n';
 
 export type LiveMode = 'flip' | 'stream';
 
@@ -63,7 +64,7 @@ export class LiveView {
       this.troubles = this.troubles.filter((t) => now - t < TROUBLE_WINDOW_MS);
       this.troubles.push(now);
       if (this.troubles.length >= TROUBLE_LIMIT) {
-        this.fallback('Live view fluide coupé : le boîtier refusait les autres commandes pendant le flux.');
+        this.fallback(t('Live view fluide coupé : le boîtier refusait les autres commandes pendant le flux.'));
       }
     });
   }
@@ -221,7 +222,7 @@ export class LiveView {
       if (gen !== this.generation) return clearInterval(watchdog);
       if (Date.now() - lastFrameAt > STREAM_WATCHDOG_MS) {
         clearInterval(watchdog);
-        this.fallback("Live view fluide coupé : plus d'image reçue. Retour au mode image par image.");
+        this.fallback(t('Live view fluide coupé : plus d\'image reçue. Retour au mode image par image.'));
       }
     }, 500);
     try {
@@ -229,7 +230,7 @@ export class LiveView {
       let buf = new Uint8Array(0);
       while (gen === this.generation) {
         const { done, value } = await reader.read();
-        if (done) throw new CcapiError('Flux terminé par le boîtier.');
+        if (done) throw new CcapiError(t('Flux terminé par le boîtier.'));
         if (!value || value.length === 0) continue;
         const merged = new Uint8Array(buf.length + value.length);
         merged.set(buf);
@@ -257,7 +258,7 @@ export class LiveView {
     } catch (e) {
       if (gen === this.generation) {
         const message = e instanceof Error ? e.message : String(e);
-        this.fallback(`Live view fluide indisponible (${message}). Retour au mode image par image.`);
+        this.fallback(t('Live view fluide indisponible ({0}). Retour au mode image par image.', message));
       }
     } finally {
       clearInterval(watchdog);

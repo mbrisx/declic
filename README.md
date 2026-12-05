@@ -109,3 +109,11 @@ src/settings.ts         réglages (stockage chiffré)
 mock/                   faux boîtier CCAPI
 tests/                  tests du coeur
 ```
+
+## Licence
+
+Copyright (C) 2026 Menahem Bris
+
+Ce programme est un logiciel libre, distribué sous la licence GNU Affero General Public License version 3 (AGPL-3.0-only). Voir [LICENSE](LICENSE).
+
+Canon et EOS sont des marques de Canon Inc. Ce projet n'est ni affilié ni approuvé par Canon. Aucun fichier du kit Canon CCAPI (documentation, outil d'activation, exemples) n'est inclus dans ce dépôt.

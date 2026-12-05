@@ -1,6 +1,7 @@
 {
   "name": "declic",
   "version": "1.0.0",
+  "license": "AGPL-3.0-only",
   "main": "index.ts",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

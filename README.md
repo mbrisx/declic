@@ -1,119 +1,118 @@
 # Déclic
 
-App Android (Expo / React Native) pour piloter un Canon EOS M50 Mark II depuis le téléphone, en Wi-Fi, avec une IA.
+English · [Français](README.fr.md)
 
-- Commandes en langage naturel : "passe à f/4 et ISO 400, puis prends 3 photos". Le micro du clavier Android sert de dictée vocale.
-- Mode auto par vision : l'IA regarde le live view à intervalle régulier et applique une consigne ("déclenche dès que quelqu'un sourit", "garde une exposition correcte").
-- Live view, déclencheur manuel, mise au point en touchant le live view, et panneau de réglages manuel (tous les réglages exposés par le boîtier, autofocus, mise au point fine, vidéo) en touchant la barre des réglages.
-- Galerie de la carte : vignettes, aperçu, copie vers l'album « Déclic » du téléphone (taille écran ou original), note, protection, suppression avec confirmation. Transfert automatique des nouvelles photos, désactivé par défaut (Réglages de l'app).
-- Histogramme et niveau électronique en surimpression, état du boîtier (vues restantes, espace carte, température).
-- Mi-course, pose longue (Bulb), time-lapse, mise à l'heure, auteur et copyright, bips, mise en veille.
-- Live view fluide en option (flux continu du boîtier), avec retour automatique au mode image par image s'il se fige ou gêne les commandes.
+Control your Canon camera from your phone over Wi-Fi, by talking to an AI.
 
-Le téléphone parle directement au boîtier (Camera Control API de Canon, HTTP) et à l'API Anthropic. Aucun serveur intermédiaire.
+<p align="center"><img src="docs/demo.gif" width="320" alt="Asking the app to focus on the cat with a nice bokeh: the AI opens the aperture, focuses on the eyes and takes the photo"></p>
 
-## Prérequis
+<p align="center"><sub>Demo recorded with a simulated camera feed and scripted AI replies.</sub></p>
 
-1. **Activer la CCAPI sur le boîtier** (une seule fois), avec l'outil du paquet CCAPI de Canon :
-   - PC connecté à Internet, boîtier relié en USB puis allumé.
-   - Lancer `CCAPI Activation Tool.exe`, cliquer sur **Execute Activation**, accepter, puis quitter.
-   - Éteindre le boîtier et débrancher. L'entrée **Camera Control API** apparaît dans les réglages Wi-Fi.
-2. **Mettre le boîtier et le téléphone sur le même réseau, avec Internet pour le téléphone.**
-   - À la maison : les deux sur la box.
-   - En extérieur : partage de connexion du téléphone, le boîtier rejoint ce point d'accès.
-   - Le mode où le téléphone rejoint le Wi-Fi créé par le boîtier ne convient pas : le téléphone n'aurait plus Internet pour l'IA.
-3. Sur le boîtier : réglages Wi-Fi, **Camera Control API**, **Add connection**, **Add with wizard**, choisir le réseau, IP automatique. L'écran affiche l'URL de la CCAPI, du type `http://192.168.1.50:8080/ccapi` : IP et port à saisir dans l'app. Les fois suivantes : **Connect**.
-4. **Clé API Anthropic** (console.anthropic.com), à saisir dans les réglages de l'app.
+Say what you want, for example *"focus on the cat with a nice bokeh"*. The AI looks at the live view, changes the settings, places the focus point and takes the shot.
 
-## Lancer l'app
+- **Natural-language commands**: "f/4 and ISO 400, then take 3 photos". Android keyboard dictation works as voice input.
+- **Vision auto mode**: the AI watches the live view at a set interval and follows an instruction ("shoot when someone smiles", "keep the exposure right").
+- **Live view** with tap-to-focus, histogram and electronic level overlays.
+- **Manual controls** for every setting the camera exposes: exposure, focus, white balance, picture style, image quality, drive, movie, sound.
+- **Card gallery**: thumbnails, preview, copy to a "Déclic" album on the phone (screen size or original), rating, protection, deletion with confirmation. Optional auto-transfer of new photos.
+- **Long jobs**: half-press, long exposure (Bulb), time-lapse, each with a Stop button.
+- **Camera functions**: clock sync, author and copyright, beeps, screen off, auto power off.
 
-Essai rapide avec Expo Go (téléphone et PC sur le même Wi-Fi) :
+The phone talks directly to the camera (Canon Camera Control API, HTTP) and to the Anthropic API. No server in between.
+
+> The interface is currently in French only.
+
+## Requirements
+
+- An Android phone.
+- A Canon camera with **Camera Control API (CCAPI)** support. Déclic is developed and tested on the **EOS M50 Mark II**. Other CCAPI cameras should work for the basics but are untested.
+- An **Anthropic API key** (console.anthropic.com). You pay for your own usage.
+
+## Setup
+
+1. **Enable CCAPI on the camera.** Depending on the model, this is done once with Canon's activation tool, available after registering on Canon's developer portal: connect the camera over USB to a computer with internet access, run the tool, then restart the camera. A **Camera Control API** entry then appears in the camera's Wi-Fi settings.
+2. **Put the camera and the phone on the same network, with internet on the phone.**
+   - At home: both on your Wi-Fi.
+   - Outdoors: turn on the phone's hotspot and connect the camera to it.
+   - Joining the camera's own access point does not work: the phone would lose internet access for the AI.
+3. On the camera: Wi-Fi settings, **Camera Control API**, add a connection with the wizard, pick the network, automatic IP. The screen shows a URL such as `http://192.168.1.50:8080/ccapi`: enter that IP and port in the app.
+4. **Install the APK** from the latest [release](../../releases) (allow installs from unknown sources), then enter the camera address and your API key in the app settings.
+
+## Build from source
+
+The app uses native modules, so it does not run in Expo Go.
 
 ```bash
 npm install
-npx expo start
+npx eas-cli@latest build -p android --profile preview   # cloud build
+npx expo run:android                                     # local build, needs the Android SDK
 ```
 
-APK autonome :
+## Test without a camera
 
 ```bash
-npx eas-cli@latest build -p android --profile preview
-```
-
-ou, avec le SDK Android installé sur le PC : `npx expo run:android`.
-
-## Tester sans l'appareil
-
-```bash
-npm run mock        # faux boîtier CCAPI sur le port 8080
-```
-
-Saisir l'IP du PC dans les réglages de l'app. Le faux boîtier répond aux réglages, au déclenchement, au live view (image fixe) et à la lecture de la dernière photo.
-
-```bash
-npm test            # 16 tests du coeur contre le faux boîtier et une fausse API d'IA
+npm run mock        # fake CCAPI camera on port 8080
+npm test            # 28 tests against the fake camera and a fake AI API
 npm run typecheck
 ```
 
-## Ce que l'IA peut faire
+Enter your computer's IP in the app settings to use the fake camera.
 
-| Outil | Effet |
+## What the AI can do
+
+| Tool | Effect |
 | --- | --- |
-| `get_camera_status` | Mode, batterie, objectif, réglages et valeurs acceptées |
-| `set_setting` | Ouverture, vitesse, ISO, correction d'exposition, balance des blancs, AF, etc. |
-| `take_photo` | Déclenchement, rafale lente de 1 à 10 photos |
-| `look_live_view` | L'IA voit l'image du viseur |
-| `review_last_photo` | L'IA voit la dernière photo de la carte |
-| `focus` | Autofocus ou déplacement manuel de la mise au point |
-| `get_detail_settings` / `set_detail_setting` | Réglages détaillés : décalage de balance des blancs, paramètres des styles d'image, qualité d'image, son |
-| `focus_on_point` | Place le collimateur AF sur un sujet repéré dans le live view, puis autofocus |
-| `record_video` | Début et fin d'enregistrement |
-| `start_auto_mode` / `stop_auto_mode` | Mode auto par vision |
-| `list_photos` / `view_photo` | Liste les fichiers de la carte, regarde une photo |
-| `send_to_phone` | Copie des photos dans l'album « Déclic » du téléphone |
-| `rate_photo` | Note et protection d'une photo (pas de suppression par l'IA) |
-| `get_histogram` / `get_level` | Histogramme du live view, inclinaison du boîtier |
-| `shutter_half_press` / `shutter_release` | Déclencheur à mi-course |
-| `long_exposure` | Pose longue en Bulb (mode M) |
-| `start_timelapse` / `stop_timelapse` | Time-lapse avec intervalle, nombre et durée maximale |
-| `camera_function` | Mise à l'heure, auteur, copyright, bips, extinction écran, mise en veille |
+| `get_camera_status` | Mode, battery, lens, settings and allowed values |
+| `set_setting` | Aperture, shutter speed, ISO, exposure compensation, white balance, AF, etc. |
+| `take_photo` | Shoot one photo or a slow burst of up to 10 |
+| `look_live_view` | See the live view image |
+| `review_last_photo` | See the last photo on the card |
+| `focus` / `focus_on_point` | Autofocus, manual focus steps, or focus on a subject found in the live view |
+| `get_detail_settings` / `set_detail_setting` | White balance shift, picture style parameters, image quality, sound |
+| `record_video` | Start and stop recording |
+| `start_auto_mode` / `stop_auto_mode` | Vision auto mode |
+| `list_photos` / `view_photo` | List card files, look at a photo |
+| `send_to_phone` | Copy photos to the phone's "Déclic" album |
+| `rate_photo` | Rate and protect a photo (the AI cannot delete) |
+| `get_histogram` / `get_level` | Live view histogram, camera tilt |
+| `shutter_half_press` / `shutter_release` | Half-press the shutter |
+| `long_exposure` | Bulb exposure (M mode) |
+| `start_timelapse` / `stop_timelapse` | Time-lapse with interval, count and maximum duration |
+| `camera_function` | Clock, author, copyright, beeps, screen off, auto power off |
 
-## Limites
+## Limits
 
-- La molette de mode est physique : l'IA ne peut pas passer de Av à M. Un réglage non modifiable dans le mode courant est refusé avec un message clair.
-- Pas de zoom motorisé avec les objectifs EF-M, pas d'allumage à distance.
-- Le mode auto ne tourne que si l'app reste au premier plan (l'écran est maintenu allumé).
-- Garde-fous du mode auto : nombre maximal de photos, durée maximale, arrêt après 4 erreurs consécutives. Chaque analyse est un appel payant à l'API.
-- Les routes utilisées ont été vérifiées contre la référence officielle Canon (CCAPI Reference v1.4.0, table de l'EOS M50 Mark II), et le faux boîtier annonce les mêmes. L'app n'a pas encore tourné sur le boîtier réel.
-- Sur le M50 Mark II, le mode AF (One-Shot ou Servo) se lit mais ne se change pas à distance.
-- La pose longue exige le mode M et la vitesse sur Bulb. Le time-lapse s'arrête après 3 erreurs consécutives ou à la durée maximale.
-- Les fichiers RAW copiés sur le téléphone ne s'affichent pas dans toutes les galeries Android.
-- L'IA garde en mémoire les dernières images (6 par défaut, réglable dans Réglages). Les plus anciennes sont remplacées par une note qui lui dit comment les rouvrir, pour qu'elle ne les décrive pas de mémoire.
-- L'IA ne peut pas supprimer de photos ni formater la carte. La suppression se fait depuis la galerie, avec confirmation.
-- Si un compte est défini dans le menu Camera Control API du boîtier, la CCAPI exige une authentification que l'app ne gère pas.
+- The mode dial is physical: the AI cannot switch from Av to M.
+- No power zoom with EF-M lenses, no remote power on.
+- Auto mode and time-lapse need the app in the foreground (the screen stays on).
+- Every AI analysis is a paid API call. Auto mode has a maximum number of photos and a maximum duration.
+- Long exposure needs M mode with the shutter speed on Bulb.
+- RAW files copied to the phone do not show in every Android gallery.
+- The AI keeps the last images in memory (6 by default, adjustable). Older ones are replaced by a note telling it how to reopen them, so it does not describe them from memory.
+- The AI cannot delete photos or format the card. Deletion happens in the gallery, with confirmation.
+- If an account is set in the camera's Camera Control API menu, CCAPI requires authentication, which the app does not support.
 
-## Organisation du code
+## Code layout
 
 ```
-App.tsx                 écran principal
-src/core/ccapi.ts       client de la Camera Control API
-src/core/liveview.ts    boucle de live view partagée
-src/core/llm.ts         appel à l'API Messages d'Anthropic
-src/core/tools.ts       outils exposés à l'IA
-src/core/agent.ts       commandes en langage naturel
-src/core/autopilot.ts   mode auto par vision
-src/core/timelapse.ts   time-lapse annulable
-src/phone/save.ts       copie vers l'album du téléphone
-src/ui/                 galerie, panneau de réglages, surimpressions, réglages de l'app
-src/settings.ts         réglages (stockage chiffré)
-mock/                   faux boîtier CCAPI
-tests/                  tests du coeur
+App.tsx                 main screen
+src/core/ccapi.ts       Camera Control API client
+src/core/liveview.ts    shared live view loop
+src/core/llm.ts         Anthropic Messages API calls
+src/core/tools.ts       tools exposed to the AI
+src/core/agent.ts       natural-language commands
+src/core/autopilot.ts   vision auto mode
+src/core/timelapse.ts   cancellable time-lapse
+src/phone/save.ts       copy to the phone's album
+src/ui/                 gallery, settings panel, overlays, app settings
+mock/                   fake CCAPI camera
+tests/                  core tests
 ```
 
-## Licence
+## License
 
 Copyright (C) 2026 Menahem Bris
 
-Ce programme est un logiciel libre, distribué sous la licence GNU Affero General Public License version 3 (AGPL-3.0-only). Voir [LICENSE](LICENSE).
+This program is free software, released under the GNU Affero General Public License version 3 (AGPL-3.0-only). See [LICENSE](LICENSE).
 
-Canon et EOS sont des marques de Canon Inc. Ce projet n'est ni affilié ni approuvé par Canon. Aucun fichier du kit Canon CCAPI (documentation, outil d'activation, exemples) n'est inclus dans ce dépôt.
+Canon and EOS are trademarks of Canon Inc. This project is not affiliated with or endorsed by Canon. No file from Canon's CCAPI kit (documentation, activation tool, samples) is included in this repository.
